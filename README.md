@@ -52,8 +52,75 @@ It prints a line of world stats every 50 years and stops with a stack trace on t
 
 ## Changes on the dorito-feat-1 branch
 
-### Smoother play
-Every town used to have its yearly upkeep on the same tick. With about 3,000 villagers, that tick took 80–100 ms, so the page stalled once every six seconds at normal speed, worse with several worlds open. Each town now has its year on its own tick, so the work is spread across the year. The year tick fell from about 77 ms to 3.5 ms, and the worst tick is now about 25 ms, caused by one very large capital. Over 24 seeds, world stats stayed within normal seed-to-seed variation.
+This branch adds three commits on top of `main`:
+1. **`e756cfd`:** history, justice, economy, the underground and linked worlds
+2. **`2a6d48e`:** smoother play
+3. **`f69455b`:** the cost of war and the deep rock
+
+### History before you arrive
+- On the title screen, choose how much history the world has before you start: none, 250, 500, 1,000 or 2,000 years.
+- The years play out as a fast time-lapse, with the highlights listed in a history panel.
+- You can stop it early and start playing from that point.
+
+### An atlas of linked worlds
+- The Atlas (O) holds several worlds at once. You can discover new ones from it and visit any of them.
+- Every world keeps running while you watch another, at the same speed, so they all stay in the same year.
+- **Gates join two worlds.** You can open one with the World Gate power, and a realm that builds the Star Gate wonder opens one itself.
+- **What crosses a gate:**
+  - homeless wanderers and exiles
+  - colonists from a nearby town
+  - knowledge: realms near a gate learn faster, especially when the other world is more advanced
+
+### Crime and justice
+- **How much crime a town has** depends on how unhappy, hungry, unequal and large it is, and how many warriors it has to keep order.
+- **Crimes:** theft, fraud, artifact theft, arson and murder.
+- **Wrong convictions happen.**
+  - Some culprits are never caught, and an innocent neighbour can be blamed and convicted instead.
+  - Cold cases can come back to light years later, clearing the wrongly convicted.
+- **Each kind of government judges differently:**
+  - **tribal councils of elders:** blood prices, ordeals and exile
+  - **kings and emperors:** royal justice, swayed by the ruler's temper and friendships
+  - **theocracies:** a holy court, with penance in the temple
+  - **republics and federations:** trial by jury, which the rich can sometimes buy
+  - **technocracies and machine states:** correction
+- **Prisons:** towns of village size or larger can lock convicts up.
+- **Outlaws:** exiles and escaped prisoners band together and can found hideouts in the wilds, which become Outlaw Band realms.
+- **World rules:** crime, crime rate, prisons, outlaws and how harsh justice is.
+
+### Economy and resources
+- **Forests and ore run out.**
+  - Forests can be cut down and grow back slowly.
+  - Deposits of copper, iron, coal, gold, silver and gems lie in the hills. Each needs the right discovery to use, and each runs dry.
+- **What towns keep and make:**
+  - Each town keeps stores of timber, stone, ore and goods.
+  - A new job, the **artisan**, turns them into tools (which make every job more productive), arms and jewelry (which keeps people happy).
+- **Trade:** caravans and ships carry real cargo between trading partners, the buyer pays in gold, and a realm's own caravans haul goods between its towns.
+- **Seeing it:** the Resources map mode (M) shows deposits and thinned forests.
+- **World rules:** finite resources, mineral wealth and crafts.
+
+### The underground
+- **Miners tunnel down from their town's mine,** following ore seams that are richer than those at the surface.
+- **Dangers:** tunnels can break into caverns, where titans and wyrms sometimes sleep, or into magma and underground water, and they can cave in.
+- **Rooms below:** towns carve halls (homes), forges, granaries and shrines beneath themselves.
+- **Born diggers:** the durrock, the digging people, dig faster and start sooner.
+- Press U to see the rock below. The Delving world rule turns all of this off.
+
+### Pace and performance
+- **Later eras take progressively longer,** so a world reaches the Space Age after well over a thousand years instead of about 750.
+- **Faster villagers:** they all share one object shape, which makes the simulation about 3× faster.
+- **The Chronicle** keeps wars, new ages and collapses when it trims old minor events.
+- **`tools/sim-check.js`** runs the simulation in Node for balance checks.
+- **Smoother play:**
+  - Every town used to have its yearly upkeep on the same tick. With about 3,000 villagers that tick took 80–100 ms, so the page stalled every six seconds at normal speed, and worse with several worlds open.
+  - Each town now has its year on its own tick. The year tick fell from about 77 ms to 3.5 ms, and the worst tick is now about 25 ms (one very large capital).
+  - World stats over 24 seeds stayed within normal variation.
+
+### A new look
+- The interface is themed as "the chronicle" of the world:
+  - Alegreya for titles, lives and sagas, and Alegreya Sans for controls and numbers
+  - sentence-case labels
+  - ochre for selection, and madder and verdigris kept for war and peace
+- The Almanac charts gained a crosshair that follows the mouse.
 
 ### Armies cost resources
 - Warriors are armed from their town's armory instead of getting gear for free. Artisans make the arms from the town's stocks.
