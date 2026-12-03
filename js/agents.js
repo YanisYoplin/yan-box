@@ -318,7 +318,7 @@ function setJob(p, job) {
   }
   p.job = job;
   const k = G.kMap.get(p.kid); const era = k ? k.era : 0;
-  if (job === 'warrior') { if (!p.wpn || p.wpn.era < era) equip(p, era, true); }
+  if (job === 'warrior') { if (!p.wpn || p.wpn.era < era || !p.armr) armFromStock(p, G.sMap.get(p.sid), k); }
   else if (job === 'hunter') { if (!p.wpn) equip(p, Math.min(era, 3), false); }
   else { if (p.wpn && !p.wpn.keep) { p.wpn = null; p.armr = null; } recalcStats(p); }
 }
@@ -571,7 +571,7 @@ function launchNuke(src, k, tgt) {
   return addUnit({ kind: 'missile', kid: k.id, x: src.x + 0.5, y: src.y + 0.5, x0: src.x + 0.5, y0: src.y + 0.5, x1: tgt.x + 0.5, y1: tgt.y + 0.5, t: 0, dur: Math.round(10 + d / 6) });
 }
 function spawnTrade(k) {
-  if ((k.tradeOut || 0) >= 2 || G.units.length > 7000) return;
+  if ((k.tradeOut || 0) >= Math.min(4, 1 + k.trade.size) || G.units.length > 7000) return;
   const o = G.kMap.get(pick([...k.trade])); if (!o || !o.alive) return;
   let best = null, bd = 1e9;
   for (const a of k.sids) for (const b of o.sids) {
@@ -934,7 +934,7 @@ function produce(u, s, k) {
     case 'fisher': s.foodS += dur * 7.5 * em * (hasTech(k, 'Sailing') ? 1.3 : 1) * (linMut(u, 'gills') ? 1.6 : 1); break;
     case 'woodcutter': s.wood += harvestWood(u, s, i, dur * 2.2 * em); break;
     case 'miner':
-      if (u.z === -1) { underWork(u, s, k, dur * em); break; }
+      if (u.z < 0) { underWork(u, s, k, dur * em); break; }
       s.stone += dur * 1.6 * em * (i >= 0 && isRockyT(G.tile[i]) ? 1 : 0.35); mineDeposit(u, s, k, i, dur * em); break;
     case 'artisan': craft(u, s, k, dur * em); break;
     case 'scholar': k.sci = (k.sci || 0) + dur * 1.6 * (u.traits.indexOf('bright') >= 0 ? 1.5 : u.traits.indexOf('dull') >= 0 ? 0.6 : 1) * s.genes.int; break;
@@ -952,7 +952,7 @@ function updPerson(u) {
   if (u.st === 'aboard') return;
   if (u.jailT) { u.st = 'jail'; return; }
   // anything but a working shift brings a miner back up the shaft
-  if (u.z === -1 && u.st !== 'work') { const hs = G.sMap.get(u.sid); if (hs) ascend(u, hs); else { u.z = 0; u.deep = false; } }
+  if (u.z < 0 && u.st !== 'work') { const hs = G.sMap.get(u.sid); if (hs) ascend(u, hs); else { u.z = 0; u.deep = false; } }
   if (u.age % 12 === 0) strandedCheck(u);
   if (u.berserk > 0 && u.st !== 'fight' && u.berserk > 1) u.st = 'fight';
   if (u.berserk > 0 && --u.berserk <= 0) { u.berserk = 0; u.st = 'idle'; story(u, '😮‍💨', 'Came to their senses, surrounded by broken furniture. Apologized to everyone.'); remember(u, -10, 'What happened? Why is everyone staring? Why am I holding a goose?'); }
@@ -1030,7 +1030,7 @@ function updPerson(u) {
   const k = G.kMap.get(s.kid); if (!k) return;
   if (u.sulk > 0 && u.job !== 'child') { goTo(u, s.x + 0.5 + rand(-1.5, 1.5), s.y + 0.5 + rand(-1.5, 1.5), 'stroll'); u.t = randi(8, 20); return; }
   if (u.st === 'go') { u.st = 'work'; u.t = randi(5, 12); if (u.deep) descend(u, s); return; }
-  if (u.st === 'work') { produce(u, s, k); if (u.z === -1) ascend(u, s); const h = homeSpot(s); goTo(u, h[0] + rand(-0.3, 0.3), h[1] + rand(-0.3, 0.3), 'back'); return; }
+  if (u.st === 'work') { produce(u, s, k); if (u.z < 0) ascend(u, s); const h = homeSpot(s); goTo(u, h[0] + rand(-0.3, 0.3), h[1] + rand(-0.3, 0.3), 'back'); return; }
   if (u.st === 'hunt') {
     const f = G.uMap.get(u.foe);
     if (!f || f.dead) { u.st = 'idle'; u.foe = 0; return; }

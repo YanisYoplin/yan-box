@@ -44,7 +44,7 @@ Keep those functions as top-level `function` declarations, and update `installCa
 
 ### State objects
 - **`G`** holds one world (`createState` in `world.js`).
-  - Per-tile data lives in flat typed arrays indexed by `idx(x, y) = y * G.W + x`. That includes the economy layers (`timber`, `cut`, `dep`, `depAmt`, `vein`) and the underground layers (`ug`, `ugDep`, `ugAmt`, `ugB`, `ugOwn`, `ugSeen`).
+  - Per-tile data lives in flat typed arrays indexed by `idx(x, y) = y * G.W + x`. That includes the economy layers (`timber`, `cut`, `dep`, `depAmt`, `vein`) and the underground layers. Each level of rock is an entry of `G.ugLv` with its own `ug`, `dep`, `amt`, `own`, `seen` and `lair` arrays; `G.ug`, `G.ugDep`, `G.ugAmt`, `G.ugOwn` and `G.ugSeen` are the first level's arrays under their older names. Rooms (`G.ugB`) exist only on the first level.
   - Entities live in arrays plus id maps: `settlements`/`sMap`, `kingdoms`/`kMap`, `units`/`uMap`, `groups`, and so on. Entities can be removed partway through a tick, so guard with `G.sMap.has(id)` and iterate over `.slice()` copies.
 - **Several worlds** can exist at once in `ATLAS` (`worlds.js`).
   - The global `G` is whichever world is being watched. Every world simulates: `frame()` gives each background world one `simTick` per watched tick, through `inBackground(w, fn)`.
@@ -90,9 +90,12 @@ After changing terrain or ownership, set flags rather than recomputing directly:
 - `economy.js`:
   - finite forests and regrowth (`harvestWood`, `forestYear`) and mineral deposits (`DEPOSITS`, `mineDeposit`)
   - town stockpiles (`s.ore`, `s.goods`), what a town wants on hand (`target`, `need`, `surplus`)
-  - artisans' crafts (`craft`)
+  - artisans' crafts (`craft`). Tools and arms carry a material grade (`GRADES`; a town's `toolQ` and `armsQ`). The tool grade decides which levels of rock miners can cut, and the arms grade decides the highest age of weapons the armory can make (`GRADE_ERA`)
+  - warriors are armed from the armory (`armFromStock`, `armWarriors`), not for free; god powers and the inspector's arm button still give gear directly
+  - the cost of war: soldiers' food and pay, and war weariness (`warUpkeep`, `k.weary`). Atomic warheads are built from uranium, iron and coal at factory towns (`buildArsenal`, `k.warheads`), and each launch uses one
   - cargo on caravans (`loadCargo`, `unloadCargo`) and in-realm hauls (`spawnHaul`)
-- `under.js`: the rock layer. Miners' deep shifts are `descend`, `underWork` and `ascend`; people below have `u.z === -1`. Also caverns and what wakes in them, and delvings (`UGB`).
+  - what realms lack and have to spare (`realmLedger`, `tradeGain`), which `diplomacy` uses to open trade and to hold back from war
+- `under.js`: the levels of rock (`UG_LEVELS`: underground, deep rock, abyss). Each deeper level needs a discovery and better picks (`canCut`), is reached by a shaft from the level above (`sinkShaft`), and holds richer seams; uranium and orichalcum lie only below the first. A town's digging on each level is in `s.ugLv[l]` (`newDig`). Miners' deep shifts are `descend`, `underWork` and `ascend`; people below have `u.z === -1 - level`, so test `u.z < 0` for "below ground". Also caverns and what wakes in them, and delvings (`UGB`). The renderer shows level `R.ugLv`, and the U key steps down through the levels.
 - `worlds.js`: the atlas, background running (`inBackground`, `backgroundWorlds`), gates (`openGate`, `gatesYear`), crossing (`crossGate`) and arrivals (`receiveTravelers`, called from `gatesYear`).
 - `sim.js`: `simTick` and the pre-play history driver.
 - `render.js`: the map, `drawDeposits`, `drawGates`, and the underground view (`drawUnderground`, `renderUnderImage`).

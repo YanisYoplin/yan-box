@@ -151,7 +151,7 @@ function doInspect(wx, wy, multi) {
   let best = null, bs = -1;
   const rr = clamp(9 / R.cam.z, 0.5, 2.5);
   for (const u of G.units) {
-    if (u.dead || u.st === 'aboard' || (u.kind === 'person' && isIndoors(u)) || (u.z === -1) !== (R.layer === 'under')) continue;
+    if (u.dead || u.st === 'aboard' || (u.kind === 'person' && isIndoors(u)) || (R.layer === 'under' ? u.z !== -1 - R.ugLv : u.z < 0)) continue;
     const r = u.kind === 'monster' ? 1.6 : u.kind === 'creature' ? Math.max(rr, CREATURES[u.type].size) : rr;
     const fly = (u.kind === 'monster' && (u.type === 'dragon' || u.type === 'ufo')) || (u.kind === 'creature' && CREATURES[u.type].fly);
     const yOff = fly ? 1 : u.kind === 'person' || u.kind === 'creature' ? 0.3 : 0;
@@ -199,7 +199,8 @@ function storesHTML(s, k) {
   const item = key => {
     const v = Math.floor(stockOf(s, key)), n = need(s, k, key);
     if (v < 1 && n <= 0) return '';
-    return `<span class="chip${n > 0.6 ? ' low' : ''}">${GOOD_NAMES[key]} <b>${v}</b>${n > 0.6 ? ' <small>short</small>' : ''}</span>`;
+    const q = key === 'tools' ? s.toolQ : key === 'arms' ? s.armsQ : -1;
+    return `<span class="chip${n > 0.6 ? ' low' : ''}"${q >= 0 ? ` title="Mostly ${gradeName(q).toLowerCase()}"` : ''}>${GOOD_NAMES[key]} <b>${v}</b>${q >= 0 && v >= 1 ? ` <small>${gradeName(q).toLowerCase()}</small>` : ''}${n > 0.6 ? ' <small>short</small>' : ''}</span>`;
   };
   const raw = ['wood', 'stone', ...ORE_KEYS].map(item).join('');
   const made = GOOD_KEYS.map(item).join('');
@@ -208,7 +209,9 @@ function storesHTML(s, k) {
 function underLabel(s) {
   const rooms = [];
   for (let b = 1; b < UGB_INFO.length; b++) if (s.ugB[b]) rooms.push(s.ugB[b] > 1 ? `${s.ugB[b]} ${UGB_INFO[b].n.toLowerCase()}s` : UGB_INFO[b].n.toLowerCase());
-  return `${s.ugList.length} tunnels${s.ugSeams.length ? ` · ${s.ugSeams.length} deep seam${s.ugSeams.length > 1 ? 's' : ''}` : ''}${rooms.length ? ' · ' + rooms.join(', ') : ''}`;
+  const st = s.ugLv[0];
+  const deeper = s.ugLv.slice(1).map((d, i) => d.list.length ? `${UG_LEVELS[i + 1].n.toLowerCase()}: ${d.list.length} tunnels${d.seams.length ? `, ${d.seams.length} seam${d.seams.length > 1 ? 's' : ''}` : ''}` : '').filter(Boolean);
+  return `${st.list.length} tunnels${st.seams.length ? ` · ${st.seams.length} deep seam${st.seams.length > 1 ? 's' : ''}` : ''}${rooms.length ? ' · ' + rooms.join(', ') : ''}${deeper.length ? ' · ' + deeper.join(' · ') : ''}`;
 }
 function crimeLabel(s) {
   const c = s.crime || 0;
@@ -238,7 +241,7 @@ function inspSettlement(s) {
     <div><span class="label">Status</span><b>${s.plan ? 'Building' : s.alarm > 0 ? 'Under attack' : 'Calm'}</b></div>
     <div style="grid-column: 1 / -1"><span class="label">Crime</span><b>${crimeLabel(s)}</b></div>
     <div><span class="label">Justice</span><b title="${esc(COURTS[courtOf(k)].d)}">${COURTS[courtOf(k)].n}</b></div>
-    ${s.ugList && s.ugList.length > 1 ? `<div><span class="label">Below ground</span><b>${underLabel(s)}</b></div>` : ''}
+    ${s.ugLv && s.ugLv[0].list.length > 1 ? `<div><span class="label">Below ground</span><b>${underLabel(s)}</b></div>` : ''}
   </div>
   ${storesHTML(s, k)}
   ${G.uMap.get(s.mayor) || G.uMap.get(s.captain) ? `<div class="sec"><h3>Office holders</h3>${G.uMap.get(s.mayor) ? `<div class="label">🎖️ Mayor</div>${personRow(G.uMap.get(s.mayor))}` : ''}${G.uMap.get(s.captain) ? `<div class="label">🛡️ Captain of the guard</div>${personRow(G.uMap.get(s.captain))}` : ''}</div>` : ''}
@@ -282,6 +285,8 @@ function inspKingdom(k) {
     <span class="chip"><span class="sw" style="background:${ERAS[k.era].col}"></span>${ERAS[k.era].n}</span>
     ${k.goldenT > 0 ? '<span class="chip gold">Golden age</span>' : ''}${k.darkT > 0 ? '<span class="chip bad">Dark age</span>' : ''}
     ${k.ascT >= 0 && alive ? `<span class="chip gold">Ascends in ${k.ascT} yrs</span>` : ''}
+    ${alive && k.warheads ? `<span class="chip bad" title="Atomic weapons built and ready">☢️ ${k.warheads} warhead${k.warheads > 1 ? 's' : ''}</span>` : ''}
+    ${alive && k.weary > 0.35 ? `<span class="chip bad" title="Years of war, and soldiers it could not feed or pay, have worn the realm down">War-weary</span>` : ''}
     ${alive && plotsN ? `<button class="chip bad btn" data-act="history">🕯️ ${plotsN} plot${plotsN > 1 ? 's' : ''} brewing</button>` : ''}
   </div>
   <div class="sec saga"><h3>The story so far</h3>${sagaHTML(saga, k)}</div>
@@ -1297,16 +1302,22 @@ function zoomAt(sx, sy, f) {
   R.cam.x += wx - wx2; R.cam.y += wy - wy2; clampCam();
 }
 // surface or the rock below
+// surface or the rock below; each press goes a level deeper, then back up to the surface
 function toggleLayer(to) {
-  R.layer = to || (R.layer === 'under' ? 'surface' : 'under');
-  const b = $('#layerBtn'); b.classList.toggle('on', R.layer === 'under'); b.setAttribute('aria-pressed', R.layer === 'under');
-  if (R.layer === 'under' && G.ug) G.ugDirty = true;
+  if (to) { R.layer = to; R.ugLv = 0; }
+  else if (R.layer !== 'under') { R.layer = 'under'; R.ugLv = 0; }
+  else if (R.ugLv < UG_LEVELS.length - 1) R.ugLv++;
+  else { R.layer = 'surface'; R.ugLv = 0; }
+  const b = $('#layerBtn'), on = R.layer === 'under';
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  if (b.firstChild && b.firstChild.nodeType === 3) b.firstChild.textContent = on ? UG_LEVELS[R.ugLv].n : 'Underground';
+  if (on && G.ug) { G.ugDirty = true; R.ugLast = 0; }
 }
 function setMapMode(m) {
   R.mode = m; $('#mapmode').value = m; G.dirtyPol = true; R.lastPol = 0;
   const lg = $('#resLegend');
   lg.hidden = m !== 'resources';
-  if (!lg.hidden) lg.innerHTML = DEPOSITS.slice(1).map(D => `<span><i style="background:${D.col}"></i>${D.n}</span>`).join('') + '<span><i style="background:rgba(120,84,40,0.6)"></i>Thinned forest</span>';
+  if (!lg.hidden) lg.innerHTML = DEPOSITS.slice(1).filter(D => D.lv[0]).map(D => `<span><i style="background:${D.col}"></i>${D.n}</span>`).join('') + '<span><i style="background:rgba(120,84,40,0.6)"></i>Thinned forest</span>';
 }
 
 function initUI() {

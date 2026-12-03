@@ -13,7 +13,7 @@ const R = {
   terrain: null, tctx: null, pol: null, pctx: null, polImg: null, infra: null, ictx: null,
   bld: null, bctx: null, lit: null, lctx: null,
   sprites: new Map(), glows: new Map(), mode: 'terrain', clouds: [], dayT: 18, alpha: 0,
-  layer: 'surface', mouse: { x: -1, y: -1, wx: 0, wy: 0, in: false }, lastPol: 0, lastInfra: 0, sel: null, time: 0, brush: 3, tool: 'inspect'
+  layer: 'surface', ugLv: 0, mouse: { x: -1, y: -1, wx: 0, wy: 0, in: false }, lastPol: 0, lastInfra: 0, sel: null, time: 0, brush: 3, tool: 'inspect'
 };
 const WATER_LUT = [];
 (function () {
@@ -89,26 +89,29 @@ function viewRect(ox, oy, z) {
   return { ox, oy, z, vx0: Math.max(0, Math.floor(-ox / z) - 2), vy0: Math.max(0, Math.floor(-oy / z) - 2),
     vx1: Math.min(G.W - 1, Math.ceil((R.w - ox) / z) + 2), vy1: Math.min(G.H - 1, Math.ceil((R.h - oy) / z) + 3) };
 }
-// one pass over the whole rock layer into a small image; redrawn only when tunnels change
+// one pass over the level of rock being viewed (R.ugLv) into a small image; redrawn only when tunnels change
 function renderUnderImage() {
   const W = G.W, H = G.H, img = R.ugImg, d = img.data, PW = W * UPX;
+  const l = G.ugLv ? clamp(R.ugLv, 0, G.ugLv.length - 1) : 0, A = G.ugLv ? G.ugLv[l] : { ug: G.ug, seen: G.ugSeen, own: G.ugOwn, dep: G.ugDep };
+  // deeper rock is darker and warmer
+  const dk = l * 7;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x, t = G.ug[i], seen = G.ugSeen[i], st = G.tile[i];
+    const i = y * W + x, t = A.ug[i], seen = A.seen[i], st = G.tile[i];
     let c;
-    const own = G.ugOwn[i] >= 0 ? G.sMap.get(G.ugOwn[i]) : null, ok = own ? G.kMap.get(own.kid) : null;
+    const own = A.own[i] >= 0 ? G.sMap.get(A.own[i]) : null, ok = own ? G.kMap.get(own.kid) : null;
     if (t === UG.TUNNEL) c = ok ? mixC([176, 140, 96], ok.rgb, 0.16) : [96, 84, 70];
     else if (t === UG.CAVE) c = seen ? (ok ? mixC([104, 92, 80], ok.rgb, 0.1) : [96, 84, 74]) : [50, 45, 43];
     else if (t === UG.WATER) c = seen ? [34, 78, 104] : [36, 42, 52];
     else if (t === UG.MAGMA) c = seen ? [196, 72, 24] : [74, 36, 26];
     else if (isSeaT(st)) c = [9, 13, 22];
-    else c = st === T.PEAK || st === T.MOUNTAIN ? [60, 54, 52] : st === T.HILLS ? [52, 46, 43] : [42, 37, 34];
+    else c = l ? [44 - dk + l * 4, 36 - dk, 33 - dk] : st === T.PEAK || st === T.MOUNTAIN ? [60, 54, 52] : st === T.HILLS ? [52, 46, 43] : [42, 37, 34];
     for (let py = 0; py < UPX; py++) for (let px = 0; px < UPX; px++) {
       const n = (hash2(x * UPX + px, y * UPX + py, 7) - 0.5) * (t === UG.TUNNEL ? 10 : 14);
       const o = ((y * UPX + py) * PW + x * UPX + px) * 4;
       d[o] = clamp(c[0] + n, 0, 255); d[o + 1] = clamp(c[1] + n, 0, 255); d[o + 2] = clamp(c[2] + n, 0, 255); d[o + 3] = 255;
     }
     // a seam the miners can see shows its colour in the rock
-    const dep = G.ugDep[i];
+    const dep = A.dep[i];
     if (dep && seen) { const rgb = hexToRgb(DEPOSITS[dep].col), o = (y * UPX * PW + x * UPX) * 4; d[o] = rgb[0]; d[o + 1] = rgb[1]; d[o + 2] = rgb[2]; }
   }
   R.ugctx.putImageData(img, 0, 0);
@@ -124,16 +127,26 @@ function drawUnderground(ctx, v) {
   ctx.imageSmoothingEnabled = true;
   // the surface above, barely visible, so you can find your way
   ctx.globalAlpha = 0.1; ctx.drawImage(R.terrain, ox, oy, G.W * z, G.H * z); ctx.globalAlpha = 1;
-  // shafts, rooms and the people working below
+  // shafts, rooms and the people working below; on the deeper levels, the shafts that come down from above
+  const l = R.ugLv;
   for (const s of G.settlements) {
-    if (!s.ugList || !s.ugList.length) continue;
-    if (s.shaft >= 0) {
-      const X = ox + (s.shaft % G.W + 0.5) * z, Y = oy + (((s.shaft / G.W) | 0) + 0.5) * z;
+    if (!s.ugLv) continue;
+    const st = s.ugLv[l]; if (!st || !st.list.length) continue;
+    const sh = l ? st.entry : s.shaft;
+    if (sh >= 0) {
+      const X = ox + (sh % G.W + 0.5) * z, Y = oy + (((sh / G.W) | 0) + 0.5) * z;
       ctx.strokeStyle = 'rgba(255,224,160,0.9)'; ctx.lineWidth = Math.max(1, z * 0.12);
       ctx.beginPath(); ctx.arc(X, Y, Math.max(2, z * 0.38), 0, TAU); ctx.stroke();
     }
-    if (z < 3) continue;
-    for (const i of s.ugList) {
+    // the next level's shaft mouth, seen from above
+    const dn = s.ugLv[l + 1];
+    if (dn && dn.entry >= 0) {
+      const X = ox + (dn.entry % G.W + 0.5) * z, Y = oy + (((dn.entry / G.W) | 0) + 0.5) * z;
+      ctx.fillStyle = 'rgba(10,8,6,0.9)'; ctx.strokeStyle = 'rgba(255,224,160,0.7)'; ctx.lineWidth = Math.max(1, z * 0.08);
+      ctx.beginPath(); ctx.arc(X, Y, Math.max(1.5, z * 0.28), 0, TAU); ctx.fill(); ctx.stroke();
+    }
+    if (z < 3 || l) continue;
+    for (const i of st.list) {
       const b = G.ugB[i]; if (!b) continue;
       const X = ox + (i % G.W) * z, Y = oy + ((i / G.W) | 0) * z;
       ctx.fillStyle = UGB_COL[b];
@@ -143,7 +156,7 @@ function drawUnderground(ctx, v) {
   }
   const a = R.alpha;
   for (const u of G.units) {
-    if (u.dead || u.z !== -1) continue;
+    if (u.dead || u.z !== -1 - l) continue;
     const ux = u.px + (u.x - u.px) * a, uy = u.py + (u.y - u.py) * a;
     if (ux < v.vx0 - 2 || ux > v.vx1 + 2 || uy < v.vy0 - 2 || uy > v.vy1 + 2) continue;
     const X = ox + ux * z, Y = oy + uy * z;
@@ -1081,7 +1094,7 @@ function drawUnits(ctx, v, air) {
   const a = R.alpha;
   const tiny = z < 4.5;
   for (const u of G.units) {
-    if (u.dead || u.st === 'aboard' || u.z === -1) continue;
+    if (u.dead || u.st === 'aboard' || u.z < 0) continue;
     const fly = u.kind === 'plane' || u.kind === 'missile' || (u.kind === 'monster' && (u.type === 'dragon' || u.type === 'ufo')) || (u.kind === 'creature' && CREATURES[u.type].fly);
     if (fly !== air) continue;
     const ux = u.px + (u.x - u.px) * a, uy = u.py + (u.y - u.py) * a;

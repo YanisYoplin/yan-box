@@ -7,23 +7,36 @@
    ============================================================ */
 
 /* ---------- what lies in the ground ---------- */
-const DEP = { NONE: 0, COPPER: 1, IRON: 2, COAL: 3, GOLD: 4, SILVER: 5, GEMS: 6 };
+const DEP = { NONE: 0, COPPER: 1, IRON: 2, COAL: 3, GOLD: 4, SILVER: 5, GEMS: 6, URANIUM: 7, ORICHALCUM: 8 };
 // tech: the discovery that lets a realm use the deposit at all
+// lv: how common the deposit is on the surface and on each level of rock below (times per);
+// uranium and orichalcum lie only in the deep rock, below the first level
 const DEPOSITS = [null,
-  { k: 'copper', n: 'Copper', col: '#d98a52', tech: 'Bronze Working', amt: [150, 450], per: 0.010, value: 1 },
-  { k: 'iron', n: 'Iron', col: '#b9bcc8', tech: 'Iron Working', amt: [200, 550], per: 0.010, value: 1.2 },
-  { k: 'coal', n: 'Coal', col: '#2c2c34', tech: 'Steam Power', amt: [250, 650], per: 0.008, value: 0.8 },
-  { k: 'gold', n: 'Gold', col: '#ffd65a', tech: null, amt: [80, 220], per: 0.006, value: 3 },
-  { k: 'silver', n: 'Silver', col: '#e8eef8', tech: 'Bronze Working', amt: [80, 220], per: 0.005, value: 2 },
-  { k: 'gems', n: 'Gemstones', col: '#cc72ff', tech: null, amt: [40, 110], per: 0.003, value: 4 },
+  { k: 'copper', n: 'Copper', col: '#d98a52', tech: 'Bronze Working', amt: [150, 450], per: 0.010, value: 1, lv: [1, 1, 0.8, 0.4] },
+  { k: 'iron', n: 'Iron', col: '#b9bcc8', tech: 'Iron Working', amt: [200, 550], per: 0.010, value: 1.2, lv: [1, 1, 1.3, 1] },
+  { k: 'coal', n: 'Coal', col: '#2c2c34', tech: 'Steam Power', amt: [250, 650], per: 0.008, value: 0.8, lv: [1, 1, 1.4, 0.8] },
+  { k: 'gold', n: 'Gold', col: '#ffd65a', tech: null, amt: [80, 220], per: 0.006, value: 3, lv: [1, 1, 1.2, 1.6] },
+  { k: 'silver', n: 'Silver', col: '#e8eef8', tech: 'Bronze Working', amt: [80, 220], per: 0.005, value: 2, lv: [1, 1, 1, 1.2] },
+  { k: 'gems', n: 'Gemstones', col: '#cc72ff', tech: null, amt: [40, 110], per: 0.003, value: 4, lv: [1, 1, 1.3, 2] },
+  { k: 'uranium', n: 'Uranium', col: '#8cff5a', tech: 'Nuclear Fission', amt: [120, 300], per: 0.006, value: 5, lv: [0, 0, 1, 1.6] },
+  { k: 'orichalcum', n: 'Orichalcum', col: '#3fd8c4', tech: 'Engineering', amt: [60, 160], per: 0.004, value: 4, lv: [0, 0, 1, 1.8] },
 ];
-const ORE_KEYS = ['copper', 'iron', 'coal', 'silver', 'gems'];
+const ORE_KEYS = ['copper', 'iron', 'coal', 'silver', 'gems', 'uranium', 'orichalcum'];
 const GOOD_KEYS = ['tools', 'arms', 'jewelry'];
-const GOOD_NAMES = { tools: 'Tools', arms: 'Arms', jewelry: 'Jewelry', wood: 'Timber', stone: 'Stone', copper: 'Copper', iron: 'Iron', coal: 'Coal', silver: 'Silver', gems: 'Gemstones' };
+const GOOD_NAMES = { tools: 'Tools', arms: 'Arms', jewelry: 'Jewelry', wood: 'Timber', stone: 'Stone', copper: 'Copper', iron: 'Iron', coal: 'Coal', silver: 'Silver', gems: 'Gemstones', uranium: 'Uranium', orichalcum: 'Orichalcum' };
 // what a unit of each is worth in trade, in coins
-const PRICE = { wood: 0.2, stone: 0.2, copper: 1, iron: 1.2, coal: 0.8, silver: 2, gems: 4, tools: 1.5, arms: 2, jewelry: 5 };
+const PRICE = { wood: 0.2, stone: 0.2, copper: 1, iron: 1.2, coal: 0.8, silver: 2, gems: 4, uranium: 6, orichalcum: 5, tools: 1.5, arms: 2, jewelry: 5 };
 // stockpiles get fixed keys at founding so every settlement keeps one object shape
-const newOre = () => ({ copper: 0, iron: 0, coal: 0, silver: 0, gems: 0 });
+const newOre = () => ({ copper: 0, iron: 0, coal: 0, silver: 0, gems: 0, uranium: 0, orichalcum: 0 });
+// what tools and arms are made of, worst to best. A town's toolQ and armsQ are the average
+// grade of what is in its stores: they decide how hard a rock its miners can cut, and which
+// age of weapons its armory can turn out (flint spears in an age of rifles, without iron).
+const GRADES = ['Wooden', 'Flint', 'Copper', 'Iron', 'Steel', 'Orichalcum'];
+const GRADE_ERA = [0, 1, 2, 6, 12, 12];
+const gradeName = q => GRADES[clamp(Math.floor(q + 0.25), 0, GRADES.length - 1)];
+// the highest age of arms a town's armory can make: set by its metal, but never more than four ages
+// behind its realm (late ages have other ways to make a weapon, if not good ones)
+const armsEra = (s, era) => Math.max(GRADE_ERA[clamp(Math.floor(s.armsQ + 0.25), 0, GRADE_ERA.length - 1)], era - 4);
 const newGoods = () => ({ tools: 0, arms: 0, jewelry: 0 });
 const isRockyT = t => t === T.HILLS || t === T.MOUNTAIN || t === T.PEAK;
 const canMine = (k, type) => { const d = DEPOSITS[type]; return !!d && (!d.tech || hasTech(k, d.tech)); };
@@ -34,7 +47,7 @@ function ensureResources() {
   const N = G.N;
   G.timber = new Uint8Array(N); G.cut = new Uint8Array(N); G.cutList = [];
   G.dep = new Uint8Array(N); G.depAmt = new Uint16Array(N); G.vein = new Uint8Array(N);
-  G.mined = { copper: 0, iron: 0, coal: 0, gold: 0, silver: 0, gems: 0 }; G.depleted = 0;
+  G.mined = { copper: 0, iron: 0, coal: 0, gold: 0, silver: 0, gems: 0, uranium: 0, orichalcum: 0 }; G.depleted = 0;
   const rich = law('richness', 1);
   for (let i = 0; i < N; i++) {
     const t = G.tile[i];
@@ -42,6 +55,7 @@ function ensureResources() {
     if (!isRockyT(t)) continue;
     for (let d = 1; d < DEPOSITS.length; d++) {
       const D = DEPOSITS[d];
+      if (!D.lv[0]) continue;
       if (!chance(D.per * rich * (d === DEP.GEMS && t === T.HILLS ? 0.3 : 1))) continue;
       // a seam wanders a few tiles through the rock
       let x = i % G.W, y = (i / G.W) | 0;
@@ -154,12 +168,18 @@ function target(s, k, key) {
   switch (key) {
     case 'wood': return 30 + p * 0.5;
     case 'stone': return 20 + p * 0.3;
-    case 'copper': return k.era >= 2 ? p * 0.15 : 0;
-    case 'iron': return k.era >= 3 ? p * 0.2 : 0;
-    case 'coal': return k.era >= 7 ? p * 0.2 : 0;
+    // metal is kept for the workshop's next few batches, so a mining town has some to send to the rest
+    case 'copper': return k.era >= 2 ? 8 + p * 0.04 : 0;
+    // industry eats iron and coal: factories and towers are built from them
+    case 'iron': return k.era >= 3 ? 10 + p * 0.05 + (k.era >= 7 ? 10 : 0) : 0;
+    case 'coal': return k.era >= 7 ? 8 + p * 0.05 : 0;
     case 'silver': case 'gems': return k.era >= 2 ? p * 0.05 : 0;
+    // a factory town in the atomic age wants enough uranium on hand to build a warhead
+    case 'uranium': return s.cnt[BT.FACTORY] && hasTech(k, 'Nuclear Fission') && G.laws.nukes ? WARHEAD.uranium * 1.5 : 0;
+    case 'orichalcum': return k.era >= 4 ? p * 0.04 : 0;
     case 'tools': return p * 0.3;
-    case 'arms': return warriorsOf(s) * 1.5;
+    // a weapon and a suit of armour for each warrior, and spares for the fallen when at war
+    case 'arms': return warriorsOf(s) * (k.wars.size ? 3 : 2);
     case 'jewelry': return k.era >= 2 ? p * 0.1 : 0;
   }
   return 0;
@@ -176,67 +196,164 @@ function need(s, k, key) { const t = target(s, k, key); return t > 0 ? clamp(1 -
 function surplus(s, k, key) { return stockOf(s, key) - target(s, k, key) * 1.2; }
 
 /* ---------- crafts ---------- */
-// tools make every trade a little more productive
+// tools make every trade a little more productive, and better metal more so
 function toolBonus(s) {
   if (!s.goods || !law('crafts', true)) return 1;
-  return 1 + 0.25 * clamp(s.goods.tools / (s.pop * 0.3 + 1), 0, 1);
+  return 1 + 0.25 * clamp(s.goods.tools / (s.pop * 0.3 + 1), 0, 1) * (0.6 + 0.15 * Math.min(4, s.toolQ));
 }
 const bestMetal = s => s.ore.iron >= 1 ? 'iron' : s.ore.copper >= 1 ? 'copper' : null;
+// add made tools or arms to the stores and update their grade. The grade follows what the workshop
+// makes now more than what has piled up: old stock counts for at most twice the new batch.
+function addMade(s, what, n, q) {
+  if (n <= 0) return;
+  const have = s.goods[what], w = Math.min(have, n * 2);
+  if (what === 'tools') s.toolQ = (s.toolQ * w + q * n) / (w + n);
+  else if (what === 'arms') s.armsQ = (s.armsQ * w + q * n) / (w + n);
+  s.goods[what] = have + n;
+}
 // an artisan's shift at the workshop: make whatever the town is shortest of
 function craft(u, s, k, work) {
   if (!law('crafts', true)) { s.wood += work * 0.5; return; }
-  // a villager finishes about one long shift a year, so each shift turns out a batch
-  let units = work * 10 * (s.ugB && s.ugB[UGB.FORGE] ? 1.33 : 1);
+  // a villager finishes about one long shift a year, so each shift turns out a batch; factories turn out more
+  let units = work * 10 * (s.ugB && s.ugB[UGB.FORGE] ? 1.33 : 1) * (k.era >= 7 && s.cnt[BT.FACTORY] ? 1.5 : 1);
   const steel = k.era >= 7;
   const opts = [];
   const metal = bestMetal(s);
-  // without metal, tools and spears are flint and wood (half as good), or wood alone (a third as good)
+  // without metal, tools and spears are flint and wood (half as many from the same work), or wood alone (a third)
   const src = metal || (s.stone >= 1 ? 'stone' : s.wood >= 3 ? 'wood' : null);
-  const grade = metal ? 1 : src === 'stone' ? 0.5 : 0.35;
+  // the deep metal is kept for weapons and armour
+  const armSrc = s.ore.orichalcum >= 1 && k.era >= 4 ? 'orichalcum' : src;
   if (src && s.wood >= 1) opts.push(['tools', need(s, k, 'tools')]);
-  if (src) opts.push(['arms', need(s, k, 'arms') * 1.1]);
+  if (armSrc) opts.push(['arms', need(s, k, 'arms') * 1.1]);
   const shiny = s.ore.gems >= 1 ? 'gems' : s.ore.silver >= 1 ? 'silver' : s.gold > 40 ? 'gold' : null;
   if (shiny) opts.push(['jewelry', need(s, k, 'jewelry') * 0.9 + 0.05]);
   if (!opts.length) { s.wood += work * 0.4; return; }
   opts.sort((a, b) => b[1] - a[1]);
   const what = opts[0][0];
-  let made = 0;
+  let made = 0, q = 0;
   if (what === 'tools' || what === 'arms') {
+    const mat = what === 'arms' ? armSrc : src;
+    const isMetal = mat === 'iron' || mat === 'copper' || mat === 'orichalcum';
     // a tool takes half a unit of its material plus half a unit of wood for the handle; arms take a whole unit
-    const per = what === 'arms' ? 1 : src === 'wood' ? 1 : 0.5;
-    const handle = what === 'tools' && src !== 'wood' ? 0.5 : 0;
-    const n = Math.floor(Math.min(units, stockOf(s, src) / per, handle ? s.wood / handle : 1e9));
-    // industrial steel needs coal; without it work goes at half pace
-    const m = metal && steel && s.ore.coal < n * 0.3 ? 0.5 : 1;
+    const per = what === 'arms' ? 1 : mat === 'wood' ? 1 : 0.5;
+    const handle = what === 'tools' && mat !== 'wood' ? 0.5 : 0;
+    const n = Math.floor(Math.min(units, stockOf(s, mat) / per, handle ? s.wood / handle : 1e9));
+    // iron becomes steel in the industrial age, with coal; without coal it stays iron and the work goes at half pace
+    const forge = mat === 'iron' && steel;
+    const m = forge && s.ore.coal < n * 0.3 ? 0.5 : 1;
     const used = Math.max(0, Math.floor(n * m));
-    addStock(s, src, -used * per); s.wood -= used * handle;
-    if (metal && steel && m === 1) s.ore.coal -= used * 0.3;
-    made = used * grade;
+    addStock(s, mat, -used * per); s.wood -= used * handle;
+    if (forge && m === 1) s.ore.coal -= used * 0.3;
+    q = mat === 'orichalcum' ? 5 : mat === 'iron' ? (forge && m === 1 ? 4 : 3) : mat === 'copper' ? 2 : mat === 'stone' ? 1 : 0;
+    made = used * (isMetal ? 1 : mat === 'stone' ? 0.5 : 0.35);
   } else {
     const n = Math.floor(Math.min(units * 0.5, shiny === 'gold' ? (s.gold - 30) / 3 : stockOf(s, shiny)));
     made = Math.max(0, n);
     if (shiny === 'gold') s.gold -= made * 3; else addStock(s, shiny, -made);
   }
   if (made > 0) {
-    s.goods[what] += made;
+    if (what === 'jewelry') s.goods[what] += made; else addMade(s, what, made, q);
     if (!u.crafted) u.crafted = 0;
     u.crafted += made;
     if (u.crafted >= 200 && !did(u, 'craft200') && once(u, 'craft200')) story(u, '🛠️', `Had made more than two hundred ${what === 'jewelry' ? 'pieces of jewelry' : what} in the workshops of ${who(s)}.`);
   }
 }
-// arms in the armory go to the warriors who need them most
+// A warrior is armed from the town's armory: one unit of arms for a weapon, one for armour, made
+// in the best age the armory's metal allows. With an empty armory they fight with whatever they
+// can find. (With the crafts rule off, arms appear as needed, as they used to.)
+function armFromStock(p, s, k) {
+  const era = k ? k.era : 0;
+  if (!law('crafts', true) || !s || !s.goods) { equip(p, era, true); return; }
+  const cap = Math.min(era, armsEra(s, era));
+  const fine = s.armsQ >= 4.5;   // orichalcum
+  let got = false;
+  if (s.goods.arms >= 1 && (!p.wpn || p.wpn.era < cap)) { p.wpn = makeGear(cap, false); if (fine) p.wpn.q = Math.min(4, p.wpn.q + 1); s.goods.arms -= 1; got = true; }
+  if (s.goods.arms >= 1 && (!p.armr || p.armr.era < cap)) { p.armr = makeGear(cap, true); if (fine) p.armr.q = Math.min(4, p.armr.q + 1); s.goods.arms -= 1; }
+  // nothing in the armory: whatever they can find, a little worse than the armory would give
+  if (!p.wpn) { p.wpn = makeGear(Math.max(Math.min(era, 1), era - 5), false); p.wpn.q = 0; }
+  recalcStats(p);
+  if (got && p.wpn.q >= 3) story(p, '⚔️', `Was handed a ${QUALITY[p.wpn.q][0].toLowerCase()} ${p.wpn.n.toLowerCase()} from the armory of ${who(s)}.`);
+}
+// once a year the armory re-arms warriors whose gear has fallen behind, then improves the rest
 function armWarriors(s, k) {
-  if (!s.goods.arms) return;
+  if (!s.goods.arms || !law('crafts', true)) return;
+  const cap = Math.min(k.era, armsEra(s, k.era));
   for (const p of s.people) {
     if (s.goods.arms < 1) break;
     if (p.job !== 'warrior' || p.dead) continue;
-    if (!p.wpn || p.wpn.era < k.era) { p.wpn = makeGear(k.era, false); s.goods.arms -= 1; recalcStats(p); continue; }
+    if (!p.wpn || p.wpn.era < cap || !p.armr || p.armr.era < cap) { armFromStock(p, s, k); continue; }
     if (p.wpn.q < 3 && s.goods.arms >= 2 && chance(0.3)) { p.wpn.q++; s.goods.arms -= 2; recalcStats(p); }
   }
 }
 
+/* ---------- the price of war ---------- */
+// Soldiers have to be fed, and once there is money they have to be paid, for as long as a war lasts.
+// A realm grows weary of war every year it goes on, and much faster when it can't pay its soldiers.
+function warUpkeep(k) {
+  let owed = 0, paid = 0;
+  for (const id of k.sids) {
+    const s = G.sMap.get(id); if (!s) continue;
+    const w = warriorsOf(s); if (!w) continue;
+    const food = w * 1, f = Math.min(Math.max(0, s.foodS), food);
+    s.foodS -= f; owed += food; paid += f;
+    if (!k.currency) continue;
+    let gold = w * 0.5; owed += gold;
+    const t = Math.min(Math.max(0, k.treasury || 0), gold); k.treasury -= t; gold -= t; paid += t;
+    const g = Math.min(Math.max(0, s.gold), gold); s.gold -= g; paid += g;
+  }
+  const short = owed > 0 ? 1 - paid / owed : 0;
+  k.weary = clamp(k.weary + 0.04 + short * 0.25, 0, 1);
+  if (short > 0.3) for (const id of k.sids) { const s = G.sMap.get(id); if (s) s.happy = clamp(s.happy - 0.08 * short, 0, 1); }
+  if (short > 0.5 && chance(0.2)) annal(k, 'war', `Could no longer feed and pay its soldiers. The war grew bitterly unpopular.`);
+}
+
+/* ---------- atomic weapons ---------- */
+// A warhead is built at a factory town from uranium, iron and coal. A realm holds at most three.
+const WARHEAD = { uranium: 15, iron: 10, coal: 8, max: 3 };
+function buildArsenal(k) {
+  if (!G.laws.nukes || !hasTech(k, 'Nuclear Fission') || k.warheads >= WARHEAD.max) return;
+  if (!chance(k.wars.size ? 0.6 : 0.15)) return;
+  for (const id of k.sids) {
+    const s = G.sMap.get(id);
+    if (!s || !s.cnt[BT.FACTORY] || s.ore.uranium < WARHEAD.uranium || s.ore.iron < WARHEAD.iron || s.ore.coal < WARHEAD.coal) continue;
+    s.ore.uranium -= WARHEAD.uranium; s.ore.iron -= WARHEAD.iron; s.ore.coal -= WARHEAD.coal;
+    k.warheads++;
+    if (!k.builtNuke) {
+      k.builtNuke = year();
+      annal(k, 'war', `Built its first atomic weapon at ${who(s)}.`);
+      logEvent('war', `☢️ ${kSpan(k)} built its first atomic weapon at ${sName(s)}.`, s.x, s.y, true);
+    }
+    return;
+  }
+}
+
+/* ---------- what realms trade for ---------- */
+// what each realm is short of and has to spare, over all its towns; worked out once a year for diplomacy
+function realmLedger(k) {
+  const nd = {}, sp = {};
+  for (const key of TRADE_KEYS) { nd[key] = 0; sp[key] = 0; }
+  let n = 0;
+  for (const id of k.sids) {
+    const s = G.sMap.get(id); if (!s || !s.ore) continue;
+    n++;
+    for (const key of TRADE_KEYS) { nd[key] += need(s, k, key); const x = surplus(s, k, key); if (x > 0) sp[key] += x; }
+  }
+  if (n) for (const key of TRADE_KEYS) nd[key] /= n;
+  k.ledger = { need: nd, spare: sp };
+}
+// what two realms would gain by trading, roughly in coins: what each lacks that the other has spare
+function tradeGain(a, b) {
+  if (!a.ledger || !b.ledger) return 0;
+  let g = 0;
+  for (const key of TRADE_KEYS) {
+    g += a.ledger.need[key] * Math.min(b.ledger.spare[key], 30) * PRICE[key];
+    g += b.ledger.need[key] * Math.min(a.ledger.spare[key], 30) * PRICE[key];
+  }
+  return g;
+}
+
 /* ---------- trade in goods ---------- */
-const TRADE_KEYS = ['wood', 'stone', 'copper', 'iron', 'coal', 'silver', 'gems', 'tools', 'arms', 'jewelry'];
+const TRADE_KEYS = ['wood', 'stone', 'copper', 'iron', 'coal', 'silver', 'gems', 'uranium', 'orichalcum', 'tools', 'arms', 'jewelry'];
 // pick what the caravan carries: something we have too much of and they lack
 function loadCargo(u, A, B) {
   if (!u || !A || !B || !A.ore || !B.ore) return;
@@ -326,5 +443,6 @@ function simCheckEconomy() {
   let ore = 0, goods = { tools: 0, arms: 0, jewelry: 0 };
   for (const s of G.settlements) { for (const k of ORE_KEYS) ore += s.ore[k]; for (const k of GOOD_KEYS) goods[k] += s.goods[k]; }
   let art = 0, made = 0; for (const u of G.units) if (u.kind === 'person' && !u.dead && u.job === 'artisan') { art++; made += u.crafted || 0; }
-  return `  artisans ${art} made ${Math.round(made)}  forest ${forest} cleared ${G.cutList.length} deposits ${deps} dry ${G.depleted} ore ${Math.round(ore)} tools ${Math.round(goods.tools)} arms ${Math.round(goods.arms)} jewelry ${Math.round(goods.jewelry)} traded ${Math.round(G.stats.traded || 0)}`;
+  let pairs = 0, heads = 0; for (const k of G.kingdoms) { pairs += k.trade.size; heads += k.warheads || 0; }
+  return `  artisans ${art} made ${Math.round(made)}  forest ${forest} cleared ${G.cutList.length} deposits ${deps} dry ${G.depleted} ore ${Math.round(ore)} tools ${Math.round(goods.tools)} arms ${Math.round(goods.arms)} jewelry ${Math.round(goods.jewelry)} traded ${Math.round(G.stats.traded || 0)} partners ${pairs / 2} warheads ${heads} nukes ${G.stats.nukes}`;
 }

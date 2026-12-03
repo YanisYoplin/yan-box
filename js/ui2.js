@@ -302,9 +302,11 @@ function realmEconomyHTML(k) {
 function tradeHTML(k) {
   const top = o => Object.entries(o || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([key, n]) => `${GOOD_NAMES[key] || key} <b class="mono">${fmtNum(n)}</b>`).join(' · ');
   const ex = top(k.exports), im = top(k.imports);
+  // what the realm's towns are short of: what it trades for, and what it would go to war over
+  const short = k.ledger ? Object.entries(k.ledger.need).filter(([, n]) => n > 0.5).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([key]) => GOOD_NAMES[key]).join(', ') : '';
   const struck = Object.entries(k.struck || {}).sort((a, b) => a[1] - b[1]).map(([key, y]) => `<span class="chip" title="First struck in Year ${y}">${DEPOSITS.find(D => D && D.k === key).n} · ${y}</span>`).join('');
-  if (!ex && !im && !struck) return '';
-  return `${ex ? `<div class="label" style="margin-top:6px">Exports</div><p class="note" style="margin:1px 0">${ex}</p>` : ''}${im ? `<div class="label" style="margin-top:6px">Imports</div><p class="note" style="margin:1px 0">${im}</p>` : ''}${struck ? `<div class="label" style="margin-top:6px">Metals mined</div><div class="rel-list">${struck}</div>` : ''}`;
+  if (!ex && !im && !struck && !short) return '';
+  return `${short ? `<div class="label" style="margin-top:6px">Short of</div><p class="note" style="margin:1px 0">${short}</p>` : ''}${ex ? `<div class="label" style="margin-top:6px">Exports</div><p class="note" style="margin:1px 0">${ex}</p>` : ''}${im ? `<div class="label" style="margin-top:6px">Imports</div><p class="note" style="margin:1px 0">${im}</p>` : ''}${struck ? `<div class="label" style="margin-top:6px">Metals mined</div><div class="rel-list">${struck}</div>` : ''}`;
 }
 
 /* ---------- selecting many villagers ---------- */
