@@ -20,6 +20,18 @@ function simTick() {
   if ((G.dirtyTerritory && G.tick - (G._terrT || 0) >= 4) || G.tick - (G._terrT || 0) >= 12) { recomputeTerritory(); G._terrT = G.tick; }
   if (G.tick % 2 === 0) processRoadQueue();
   if (G.tick % TPY === 0) worldYear();
+  townYears();
+}
+
+// Each town has its year (settlementYear) on its own tick of the year, picked by its id,
+// so the work is spread over all TPY ticks instead of landing on one frame as a long stall.
+// Every town still has exactly one year per year; settlementYear makes sure people who move
+// between towns have one too.
+function townYears() {
+  const slot = G.tick % TPY, list = G.settlements;
+  let due = null;
+  for (let i = 0; i < list.length; i++) if (list[i].id % TPY === slot) (due || (due = [])).push(list[i]);
+  if (due) for (const s of due) if (G.sMap.has(s.id)) settlementYear(s);
 }
 
 /* ---------- history before the player arrives ---------- */

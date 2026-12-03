@@ -209,7 +209,7 @@ const PERSON_FIELDS = ('id px py dead hpMax hp atk arm rng spd dodge lifeBase li
   + 'rel know tprog pref needs said orient esteem homeEnv lastJobLine exped trip plow married weds pet foes hobbyY mentor drinkY wantJob nick '
   + 'notable widow evDone affair helped rival brawls students fleeT books migrateTo caughtPlague diedY cause lastHome nearDeath sulk crimes '
   + 'guardian plot killList firstHunt hermit exile exileFrom debt great quest berserk killedBy healer healerT immuneT reborn title fresh '
-  + 'jailT jailS jailKind outlaw crafted deep z').split(' ');
+  + 'jailT jailS jailKind outlaw crafted deep z yrT').split(' ');
 // generated as plain `p.field = undefined` statements: adding many fields through p[key] would push V8 into slow dictionary mode
 const initPersonFields = new Function('p', PERSON_FIELDS.map(f => `p.${f} = undefined;`).join('\n'));
 function spawnPerson(o) {

@@ -642,10 +642,16 @@ function settlementYear(s) {
   const era = k.era;
   let oldest = null;
   for (const p of s.people.slice()) {
-    const a = ageY(p);
     if (!oldest || p.age > oldest.age) oldest = p;
-    if (a === 50 || a === 75 || a === 100) story(p, '🎂', a === 100 ? `Turned one hundred. Demanded a bigger cake.` : a === 75 ? `Turned seventy-five and outlived most of their friends.` : `Turned fifty and started complaining about their knees.`);
-    if (a === 100) nickname(p, 'old');
+    // Towns take their years on different ticks (townYears), so someone who moved here may
+    // already have had this year in their old town, or may have waited more or less than a year.
+    if (p.yrT >= 0 && p.yrT <= G.tick && Math.floor(p.yrT / TPY) === Math.floor(G.tick / TPY)) continue;
+    const since = p.yrT >= 0 && p.yrT <= G.tick ? G.tick - p.yrT : TPY;
+    p.yrT = G.tick;
+    const a = ageY(p), was = Math.floor((p.age - since) / TPY);
+    const turned = was < 100 && a >= 100 ? 100 : was < 75 && a >= 75 ? 75 : was < 50 && a >= 50 ? 50 : 0;
+    if (turned) story(p, '🎂', turned === 100 ? `Turned one hundred. Demanded a bigger cake.` : turned === 75 ? `Turned seventy-five and outlived most of their friends.` : `Turned fifty and started complaining about their knees.`);
+    if (turned === 100) nickname(p, 'old');
     if (!p.dead) lifeYear(p, s, k);
     if (p.dead || p.sid !== s.id) continue;
     if (p.traits.indexOf('unaging') >= 0 || !G.laws.aging) continue;
@@ -1331,7 +1337,7 @@ function worldYear() {
   G.personCount = pc;
   computeNeighbors();
   for (const k of G.kingdoms.slice()) kingdomYear(k);
-  for (const s of G.settlements.slice()) if (G.sMap.has(s.id)) settlementYear(s);
+  // each town's own year (settlementYear) runs from townYears, spread across the year
   // homeless and grouped people age too
   for (const u of G.units) if (u.kind === 'person' && !u.dead && u.sid < 0 && G.laws.aging && u.traits.indexOf('unaging') < 0 && u.age > u.life * TPY && chance(0.5)) killPerson(u, 'of old age');
   if (G.laws.diplomacy) diplomacy();
