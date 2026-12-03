@@ -293,8 +293,18 @@ function realmEconomyHTML(k) {
     ${court.length ? `<div class="label">The court</div><div class="plist">${court.slice(0, 5).map(personRow).join('')}</div>` : ''}
     ${camp ? `<div class="label" style="margin-top:6px">Election campaign · vote in Year ${k.nextElection}</div><div class="plist">${camp.cands.map(c => { const p = G.uMap.get(c.id); return p ? personRow(p) : ''; }).join('')}</div>${camp.cands.map(c => c.acts.slice(-1).map(a => `<p class="note" style="margin:2px 0">${tx(who(G.uMap.get(c.id) || { name: c.name }))} ${tx(a)}.</p>`).join('')).join('')}` : ''}
     ${el ? `<div class="label" style="margin-top:6px">Last election · Year ${el.y}</div>${el.res.map((r, i) => `<p class="note" style="margin:1px 0">${i === 0 ? '🏆 ' : ''}${tx(findPerson(r.id) ? who(findPerson(r.id)) : r.name)}: ${fmtNum(r.v)} votes</p>`).join('')}` : ''}
+    ${tradeHTML(k)}
     ${inv.length ? `<div class="label" style="margin-top:6px">Inventions in use</div><div class="rel-list">${inv.map(v => `<span class="chip" title="${esc(plain(v.hist[0].t))}">${esc(cap(v.name))}</span>`).join('')}</div>` : ''}
   </div>`;
+}
+
+// what a realm sends abroad and brings home, and the first strikes of each metal
+function tradeHTML(k) {
+  const top = o => Object.entries(o || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([key, n]) => `${GOOD_NAMES[key] || key} <b class="mono">${fmtNum(n)}</b>`).join(' · ');
+  const ex = top(k.exports), im = top(k.imports);
+  const struck = Object.entries(k.struck || {}).sort((a, b) => a[1] - b[1]).map(([key, y]) => `<span class="chip" title="First struck in Year ${y}">${DEPOSITS.find(D => D && D.k === key).n} · ${y}</span>`).join('');
+  if (!ex && !im && !struck) return '';
+  return `${ex ? `<div class="label" style="margin-top:6px">Exports</div><p class="note" style="margin:1px 0">${ex}</p>` : ''}${im ? `<div class="label" style="margin-top:6px">Imports</div><p class="note" style="margin:1px 0">${im}</p>` : ''}${struck ? `<div class="label" style="margin-top:6px">Metals mined</div><div class="rel-list">${struck}</div>` : ''}`;
 }
 
 /* ---------- selecting many villagers ---------- */
@@ -317,4 +327,146 @@ function multiHTML() {
     <div class="actions" style="margin-top:4px"><button class="act primary" data-act="mtraits">Give or remove traits…</button><button class="act" data-act="mtrack">Track all</button><button class="act" data-act="mfav">Favorite all</button><button class="act" data-act="marm">Arm all</button><button class="act" data-act="msmite">Smite all</button></div>
     ${Object.keys(tc).length ? `<div class="sec"><h3>Shared traits</h3><div class="rel-list">${Object.entries(tc).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<span class="chip ${n === ppl.length ? 'gold' : ''}">${esc(traitInfo(t) ? traitInfo(t).n : t)} ${n}/${ppl.length}</span>`).join('')}</div></div>` : ''}
     <div class="sec"><h3>Selected</h3><div class="plist">${ppl.map(personRow).join('')}</div></div>`;
+}
+
+/* ---------- history before you arrive ---------- */
+const HIST_OPTS = [[0, 'None'], [250, '250 years'], [500, '500 years'], [1000, '1,000 years'], [2000, '2,000 years']];
+// the kinds of event worth a line in the history panel while years fly past
+const HIST_CATS = new Set(['era', 'war', 'peace', 'fall', 'rebel', 'wonder', 'ascend', 'evo', 'plague', 'disaster', 'monster', 'colony', 'faith', 'great', 'ruler']);
+function startPrehistory(years) {
+  beginPrehistory(years);
+  UI.histStopped = false;
+  $('#prehist').hidden = false;
+  renderPrehist();
+}
+function renderPrehist() {
+  const P = G.prehist; if (!P) return;
+  const done = (G.tick - P.from) / (P.to - P.from);
+  $('#phYear').textContent = `Year ${year().toLocaleString('en-US')} of ${(Math.floor(P.to / TPY) + 1).toLocaleString('en-US')}`;
+  $('#phFill').style.width = (done * 100).toFixed(1) + '%';
+  const secs = (performance.now() - P.t0) / 1000;
+  const yps = secs > 0.5 ? (G.tick - P.from) / TPY / secs : 0;
+  $('#phRate').textContent = yps ? `${Math.round(yps)} years a second · about ${Math.max(1, Math.round((P.to - G.tick) / TPY / yps))}s left` : '';
+  const out = [];
+  for (let i = G.events.length - 1; i >= 0 && out.length < 5; i--) {
+    const e = G.events[i];
+    if (e.major && HIST_CATS.has(e.cat)) out.push(`<li><span class="y">${e.y.toLocaleString('en-US')}</span><span>${linkify(e.html)}</span></li>`);
+  }
+  $('#phLog').innerHTML = out.join('') || '<li><span class="y"></span><span class="empty">The first peoples are still wandering.</span></li>';
+}
+// called by the main loop when the years run out, by the Stop button, or on extinction
+function finishPrehistory(stopped) {
+  const P = endPrehistory(); if (!P) return;
+  linkNewWorld();
+  $('#prehist').hidden = true;
+  const yrs = Math.round((G.tick - P.from) / TPY);
+  FX.shake = 0; FX.flash = 0;
+  setSpeed(1);
+  G.dirtyPol = true; G.dirtyRoads = true;
+  renderInspector();
+  if (G.kingdoms.length) uiNote(`${yrs.toLocaleString('en-US')} years of history ${stopped ? 'so far' : 'have passed'}. Open the Chronicle (C) to read what happened.`);
+}
+function bindPrehist() {
+  $('#phStop').addEventListener('click', () => finishPrehistory(true));
+}
+
+/* ---------- the atlas of worlds ---------- */
+UI.atlasForm = UI.atlasForm || { type: 'continents', size: 'medium', hist: 500, gate: true };
+function worldSummary(w) {
+  const g = w.G;
+  let pop = 0; for (const s of g.settlements) pop += s.pop;
+  const top = g.kingdoms.slice().sort((a, b) => b.pop - a.pop)[0];
+  const era = g.kingdoms.reduce((m, k) => Math.max(m, k.era), 0);
+  return { year: Math.floor(g.tick / TPY) + 1, pop, realms: g.kingdoms.length, top: top ? kName(top) : null, era: ERAS[era].n };
+}
+function renderAtlas() {
+  const here = currentWorld(), F = UI.atlasForm;
+  const cards = ATLAS.worlds.map(w => {
+    const S = worldSummary(w), waiting = w.inbox.reduce((n, p) => n + p.people.length, 0);
+    const gates = ATLAS.gates.filter(g => gateEnd(g, w.id)).length;
+    return `<div class="atlas-world${w === here ? ' here' : ''}">
+      <h4>${esc(w.name)}${w === here ? ' <span class="chip gold">You are here</span>' : ''}</h4>
+      <div class="note">Year ${S.year.toLocaleString('en-US')} · ${S.era}</div>
+      <div class="note">${w.G.extinct ? `No one is left. The last person died in Year ${w.G.extinct}.` : `${fmtNum(S.pop)} people · ${S.realms} realm${S.realms === 1 ? '' : 's'}${S.top ? ` · greatest: ${esc(S.top)}` : ''}`}</div>
+      <div class="note">${gates ? `${gates} gate${gates > 1 ? 's' : ''}` : 'No gates'}${waiting ? ` · ${waiting} traveler${waiting > 1 ? 's' : ''} waiting at the gate` : ''}</div>
+      ${w === here ? '' : `<div class="rel-list"><button class="act" data-atlas-visit="${w.id}"${G.prehist ? ' disabled title="Wait for this world\'s history to finish"' : ''}>Visit</button><button class="act${UI.gateTo === w.id ? ' primary' : ''}" data-atlas-target="${w.id}" title="The World Gate power opens onto this world">Gate target</button></div>`}
+    </div>`;
+  }).join('');
+  const seg = (key, items) => `<div class="seg">${items.map(([v, n]) => `<button data-af="${key}" data-v="${v}" class="${String(F[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+  const gates = ATLAS.gates.map(g => {
+    const a = atlasWorld(g.ends[0].w), b = atlasWorld(g.ends[1].w);
+    return `<li>${esc(a ? a.name : '?')} ⇄ ${esc(b ? b.name : '?')} · opened in Year ${g.y} by ${esc(g.by)} · ${g.crossed} crossed</li>`;
+  }).join('');
+  return `<p class="note">Every world keeps its own history, and all of them move forward together at the speed you set. Travelers who cross a gate step out on the other side within the year.</p>
+    <div class="atlas-worlds">${cards}</div>
+    <h3 class="h">Discover a new world</h3>
+    <div class="atlas-form">
+      <div class="frow"><span class="label">Shape</span>${seg('type', Object.keys(MAP_TYPES).filter(t => t !== 'blank').map(t => [t, MAP_TYPES[t].n]))}</div>
+      <div class="frow"><span class="label">Size</span>${seg('size', Object.keys(SIZES).map(s => [s, SIZES[s][2]]))}</div>
+      <div class="frow"><span class="label">History before you arrive</span>${seg('hist', HIST_OPTS)}</div>
+      <label class="check"><input type="checkbox" data-af-gate ${F.gate ? 'checked' : ''}> Open a gate between this world and the new one</label>
+      <div><button class="act primary" data-atlas-new${G.prehist ? ' disabled' : ''}>Discover world</button></div>
+    </div>
+    ${gates ? `<h3 class="h">Gates</h3><ul class="note">${gates}</ul>` : ''}`;
+}
+function atlasClick(e) {
+  if (UI.modal !== 'atlas') return false;
+  const v = e.target.closest('[data-atlas-visit]'); if (v) { atlasVisit(+v.dataset.atlasVisit); return true; }
+  const t = e.target.closest('[data-atlas-target]'); if (t) { UI.gateTo = +t.dataset.atlasTarget; renderPanel(true); return true; }
+  const f = e.target.closest('[data-af]'); if (f) { const key = f.dataset.af; UI.atlasForm[key] = key === 'hist' ? +f.dataset.v : f.dataset.v; renderPanel(true); return true; }
+  const c = e.target.closest('[data-af-gate]'); if (c) { UI.atlasForm.gate = c.checked; return true; }
+  if (e.target.closest('[data-atlas-new]')) { atlasDiscover(UI.atlasForm); return true; }
+  return false;
+}
+// the world being left keeps running out of sight: it takes its camera and its effects with it
+function leaveWorld() {
+  const cur = currentWorld(); if (!cur) return;
+  cur.cam = { x: R.cam.x, y: R.cam.y, z: R.cam.z };
+  cur.fx = FX.effects; FX.effects = []; cur.grid = null;
+}
+// show another world: swap the state, rebuild the renderer, and let waiting travelers through
+function atlasVisit(id) {
+  const w = atlasWorld(id);
+  if (!w || w.G === G) return;
+  if (G.prehist) { uiNote("Wait for this world's history to finish first."); return; }
+  const speed = G.speed, paused = G.paused;   // one speed for every world
+  leaveWorld();
+  G = w.G; GRID = null; G.speed = speed; G.paused = paused;
+  FX.parts.length = 0; FX.effects = w.fx || []; w.fx = []; FX.shake = 0; FX.flash = 0;
+  rendererNewWorld();
+  if (w.cam) { R.cam.x = w.cam.x; R.cam.y = w.cam.y; R.cam.z = w.cam.z; clampCam(); }
+  UI.tabs = []; UI.active = -1; R.sel = null; UI.follow = null; UI.focus = null; R.bubbles = [];
+  if (UI.mono) UI.mono.clear();
+  $('#toasts').innerHTML = '';
+  recomputeTerritory(); renderPolitical(); renderInfra();
+  const n = receiveTravelers();
+  closePanel(); renderInspector();
+  setSpeed(paused ? 0 : speed || 1);
+  uiNote(`You are watching the world of ${w.name}.${n ? ` ${n} traveler${n > 1 ? 's' : ''} stepped out of the gate.` : ''}`);
+}
+function atlasDiscover(F) {
+  if (G.prehist) return;
+  const from = currentWorld();
+  leaveWorld();
+  const [W, H] = SIZES[F.size];
+  newWorld({ W, H, seed: randi(1000, 999999), type: F.type, start: 'peoples', linked: true });
+  const w = currentWorld();
+  w.autoGateFrom = F.gate && from ? from.id : 0;
+  closePanel();
+  if (F.hist > 0) startPrehistory(F.hist); else linkNewWorld();
+  uiNote(`A new world, ${w.name}, has been found.${F.hist > 0 ? ' Its history is being written.' : ''}`);
+}
+// once a discovered world has its history, the gates that were waiting for it open
+function linkNewWorld() {
+  const w = currentWorld(); if (!w) return;
+  if (w.autoGateFrom) {
+    const from = atlasWorld(w.autoGateFrom); w.autoGateFrom = 0;
+    const spot = landingSpot();
+    if (from && spot) openGate(spot[0], spot[1], from.id, 'the gods');
+  }
+  for (const o of ATLAS.worlds) {
+    if (o === w || !o.G.pendingGate) continue;
+    const pg = o.G.pendingGate; o.G.pendingGate = null;
+    withWorld(o, () => { const k = G.kMap.get(pg.kid); openGate(pg.x, pg.y, w.id, k ? kName(k) : 'a fallen realm'); });
+  }
 }

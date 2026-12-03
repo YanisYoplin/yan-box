@@ -52,7 +52,15 @@ function installCauses() {
         return j;
       }
     }
-    if (u.job === 'miner' && G.vein) { const j = findTileFor(s, t => G.vein[t] > 0, s.tiles.length); if (j >= 0 && chance(0.7)) return j; }
+    if (u.job === 'miner') {
+      const d = goesDeep(u, s, k); if (d >= 0) { u.deep = true; return d; }
+      const j = mineSpot(s, k); if (j >= 0 && chance(0.75)) return j;
+    }
+    // with the nearby woods cut down, woodcutters walk out to the forests beyond
+    if (u.job === 'woodcutter' && G.timber && law('finite', true) && findTileFor(s, j => G.timber[j] > 20 && !G.bType[j], s.tiles.length) < 0) {
+      const j = expeditionSpot(u, s, k);
+      if (j >= 0) { u.exped = j; return j; }
+    }
     const b = WORK_BLD[u.job];
     if (b && b !== BT.MINE && b !== BT.LUMBER && b !== BT.TEMPLE) { const j = bldTile(s, b); if (j >= 0 && chance(0.75)) return j; }
     if (u.job === 'scholar' || u.job === 'merchant') { const j = outskirtTile(s, t => G.bOwn[t] === s.id); if (j >= 0) return j; }
@@ -70,12 +78,6 @@ function installCauses() {
       s.foodS += Math.max(0, s.foodS - f0) * 0.45; s.wood += Math.max(0, s.wood - w0) * 0.45; s.stone += Math.max(0, s.stone - st0) * 0.45;
       trespass(u, s, k, i);
       u.exped = -1;
-    }
-    if (u.job === 'miner' && i >= 0 && G.vein && G.vein[i]) {
-      const g = G.vein[i] * 0.9 * skillMult(u) * law('gold', true);
-      s.gold += g;
-      if (!s.goldFound) { s.goldFound = year(); story(u, '✨', `Dug something soft, yellow and shiny out of the mountain. Nobody knew what it was for yet.`); learn(u, 'world:gold', null); }
-      if (k.currency && chance(0.25)) u.coins = (u.coins || 0) + 1;
     }
   };
 }
@@ -436,20 +438,8 @@ function campaignYear(k, ruler) {
 }
 
 /* ---------- gold: veins in the mountains, and the day it became money ---------- */
-function ensureVeins() {
-  if (G.vein && G.vein.length === G.W * G.H) return;
-  G.vein = new Uint8Array(G.W * G.H);
-  for (let i = 0; i < G.vein.length; i++) {
-    const t = G.tile[i];
-    if ((t === T.MOUNTAIN || t === T.HILLS || t === T.PEAK) && chance(t === T.HILLS ? 0.006 : 0.012)) {
-      const x0 = i % G.W, y0 = (i / G.W) | 0;
-      for (let n = randi(2, 6), x = x0, y = y0; n > 0; n--) {
-        if (inb(x, y)) { const j = idx(x, y); if (G.tile[j] === T.MOUNTAIN || G.tile[j] === T.HILLS || G.tile[j] === T.PEAK) G.vein[j] = randi(1, 3); }
-        x += randi(-1, 1); y += randi(-1, 1);
-      }
-    }
-  }
-}
+// mineral deposits, forests and gold veins are laid down in economy.js
+function ensureVeins() { ensureResources(); }
 const COIN_NAMES = ['suns', 'marks', 'crowns', 'shells', 'pips', 'nuggets', 'glints', 'ducks', 'roundies', 'chips', 'bits', 'moons'];
 const GOLD_REASONS = [
   'a toddler refused to give up a shiny nugget, and the elders argued about it for a week until they agreed it was worth something',
@@ -497,7 +487,7 @@ function wagesYear(s, k) {
 }
 
 /* ---------- workplaces and expeditions beyond the borders ---------- */
-const WORK_BLD = { warrior: BT.BARRACKS, scholar: BT.SCHOOL, merchant: BT.MARKET, builder: BT.WORKSHOP, woodcutter: BT.LUMBER, miner: BT.MINE, priest: BT.TEMPLE };
+const WORK_BLD = { warrior: BT.BARRACKS, scholar: BT.SCHOOL, merchant: BT.MARKET, builder: BT.WORKSHOP, artisan: BT.WORKSHOP, woodcutter: BT.LUMBER, miner: BT.MINE, priest: BT.TEMPLE };
 const EXPED = { hunter: 1, woodcutter: 1, miner: 1, gatherer: 1 };
 function bldTile(s, type) {
   if (!s.cnt[type]) return -1;
@@ -506,7 +496,7 @@ function bldTile(s, type) {
   return -1;
 }
 function expeditionSpot(u, s, k) {
-  const want = u.job === 'woodcutter' ? (j => BIOMES[G.tile[j]].tree) : u.job === 'miner' ? (j => G.vein && G.vein[j] || G.tile[j] === T.HILLS) : u.job === 'hunter' ? (j => walkable(j) && (G.tile[j] === T.GRASS || G.tile[j] === T.SAVANNA || G.tile[j] === T.FOREST || G.tile[j] === T.TAIGA)) : (j => walkable(j) && BIOMES[G.tile[j]].food > 0.7);
+  const want = u.job === 'woodcutter' ? (j => G.timber ? G.timber[j] > 40 : BIOMES[G.tile[j]].tree) : u.job === 'miner' ? (j => (G.dep && G.dep[j] && canMine(k, G.dep[j])) || G.tile[j] === T.HILLS) : u.job === 'hunter' ? (j => walkable(j) && (G.tile[j] === T.GRASS || G.tile[j] === T.SAVANNA || G.tile[j] === T.FOREST || G.tile[j] === T.TAIGA)) : (j => walkable(j) && BIOMES[G.tile[j]].food > 0.7);
   const r0 = (s.radius || 3) + 2, r1 = r0 + 9;
   const land = G.landId[idx(s.x, s.y)];
   for (let t = 0; t < 14; t++) {
@@ -524,7 +514,7 @@ function expeditionSpot(u, s, k) {
 // a work trip into land another realm owns (or wants) can start a quarrel
 function trespass(u, s, k, j) {
   const own = G.ownS[j] >= 0 ? G.sMap.get(G.ownS[j]) : null;
-  const what = u.job === 'miner' ? (G.vein && G.vein[j] ? 'gold vein' : 'quarry') : u.job === 'woodcutter' ? 'forest' : u.job === 'hunter' ? 'hunting grounds' : 'foraging grounds';
+  const what = u.job === 'miner' ? (G.dep && G.dep[j] ? DEPOSITS[G.dep[j]].n.toLowerCase() + ' seam' : 'quarry') : u.job === 'woodcutter' ? 'forest' : u.job === 'hunter' ? 'hunting grounds' : 'foraging grounds';
   if (!own || !law('borderWars', true)) {
     if (!k.claims) k.claims = {};
     const key = (j / 64) | 0; k.claims[key] = (k.claims[key] || 0) + 1;

@@ -6,9 +6,14 @@
 
 /* ---------- events ---------- */
 function logEvent(cat, html, x, y, toast) {
-  const e = { y: year(), cat, html, x: x === undefined ? -1 : x, y2: y === undefined ? -1 : y };
+  const e = { y: year(), cat, html, x: x === undefined ? -1 : x, y2: y === undefined ? -1 : y, major: !!toast };
   G.events.push(e);
-  if (G.events.length > 2500) G.events.splice(0, 500);
+  // trim old minor events first, so long histories keep their wars, ages and collapses
+  if (G.events.length > 3000) {
+    const cut = G.events.length - 1500;
+    G.events = G.events.filter((x, i) => i >= cut || x.major);
+    if (G.events.length > 3000) G.events.splice(0, G.events.length - 3000);
+  }
   if (toast && typeof uiToast === 'function') uiToast(e);
   if (typeof toNews === 'function') toNews(e, toast);
   return e;
@@ -163,7 +168,9 @@ function foundSettlement(x, y, kid, linId, members, opts) {
     foodS: 25, wood: 14, stone: 4, gold: 0, faith: 0, plan: null, housing: 5, tier: 0,
     happy: 0.7, founded: year(), genes: Object.assign({}, opts.genes || L.genes), muts: (opts.muts || L.muts).slice(),
     rel: k.religion, plague: null, immuneT: 0, blessT: 0, curseT: 0, tiles: [], nb: 0, farms: 0, cnt: new Array(17).fill(0),
-    coastal: false, radius: 2.5, isCap: false, siege: 0, evoT: randi(0, 9), nbrs: [], relic: false, area: 0, alarm: 0, food: 1
+    coastal: false, radius: 2.5, isCap: false, siege: 0, evoT: randi(0, 9), nbrs: [], relic: false, area: 0, alarm: 0, food: 1,
+    crime: 0.1, unsolved: 0, cases: [], ore: newOre(), goods: newGoods(), cleared: 0,
+    shaft: -1, ugList: [], ugSeams: [], ugFace: -1, ugProg: 0, ugB: [0, 0, 0, 0, 0]
   };
   G.settlements.push(s); G.sMap.set(s.id, s);
   k.sids.push(s.id);
@@ -212,6 +219,7 @@ function processRoadQueue() {
 function abandonSettlement(s, silent, how, killAll) {
   if (!G.sMap.has(s.id)) return;
   const k = G.kMap.get(s.kid);
+  underForget(s);
   for (const p of s.people.slice()) { if (killAll) killPerson(p, how || 'when the city fell'); else { setHome(p, -1); p.st = 'idle'; } }
   G.sMap.delete(s.id);
   G.settlements = G.settlements.filter(x => x !== s);
@@ -254,6 +262,8 @@ function transferSettlement(s, nk, how) {
 /* ---------- buildings ---------- */
 function placeBuilding(i, type, s, v) {
   if (G.bType[i] === BT.RUIN || G.bType[i] === BT.RELIC) G.bType[i] = 0;
+  // building in the woods means felling the trees first (a lumber camp keeps its forest)
+  if (G.timber && G.timber[i] && type !== BT.LUMBER && type !== BT.RUIN && type !== BT.RELIC) { s.wood += G.timber[i] / 25; clearForest(i); }
   G.bType[i] = type; G.bOwn[i] = s.id; G.bVar[i] = v !== undefined ? v : randi(0, 255);
   s.cnt[type]++; s.nb++;
   markBldDirty(i);
@@ -305,7 +315,7 @@ function roomy(i) {
 }
 function housingOf(s, k) {
   const c = HCAP[k.era];
-  return 5 + s.cnt[BT.HOUSE] * c + s.cnt[BT.TOWER] * c * 3 + (s.extraHomes || 0);
+  return 5 + s.cnt[BT.HOUSE] * c + s.cnt[BT.TOWER] * c * 3 + (s.extraHomes || 0) + ugHousing(s, c);
 }
 function buildCost(type, era) {
   if (type === BT.HOUSE) return era >= 3 ? [3, 2] : [3, 0];
@@ -527,7 +537,7 @@ function computeNeighbors() {
 function assignJobs(s, k) {
   const adults = [];
   for (const p of s.people) {
-    if (p.grp || p.job === 'leader') continue;
+    if (p.grp || p.job === 'leader' || p.jailT) continue;
     if (p.age < 13 * TPY) { if (p.job !== 'child') setJob(p, 'child'); continue; }
     if (p.age > p.life * TPY * 0.85) { if (p.job !== 'elder') setJob(p, 'elder'); continue; }
     adults.push(p);
@@ -544,12 +554,13 @@ function assignJobs(s, k) {
     woodcutter: n >= 3 ? Math.max(1, Math.round(n * 0.1)) : 0,
     miner: s.cnt[BT.MINE] ? Math.max(1, Math.round(n * 0.07)) : 0,
     builder: n >= 3 ? Math.max(1, Math.round(n * 0.06)) : 0,
+    artisan: s.cnt[BT.WORKSHOP] && law('crafts', true) ? Math.max(1, Math.round(n * 0.05)) : 0,
     scholar: k.era >= 2 ? Math.round(n * 0.06) : 0,
     priest: s.cnt[BT.TEMPLE] ? Math.max(1, Math.round(n * 0.03)) : 0,
     merchant: k.era >= 3 ? Math.round(n * 0.04) : 0,
   };
   // tiny hamlets can't afford miners and builders: everyone forages first
-  if (n <= 3) { want.miner = 0; want.builder = 0; want.scholar = 0; want.priest = 0; want.merchant = 0; if (n < 3) want.woodcutter = 0; }
+  if (n <= 3) { want.miner = 0; want.builder = 0; want.artisan = 0; want.scholar = 0; want.priest = 0; want.merchant = 0; if (n < 3) want.woodcutter = 0; }
   const isFood = j => j === 'farmer' || j === 'gatherer' || j === 'hunter' || j === 'fisher';
   const foodMin = Math.max(1, Math.ceil(n * (s.hungry ? 0.6 : 0.42)));
   const foodWant = want.farmer + want.gatherer + want.hunter + want.fisher;
@@ -561,9 +572,9 @@ function assignJobs(s, k) {
     const restless = (p.wantJob && p.wantJob !== j && want[p.wantJob]) || (p.pref && (p.pref[j] || 0) < -3);
     if (!restless && want[j] && (cnt[j] || 0) < want[j]) cnt[j] = (cnt[j] || 0) + 1; else free.push(p);
   }
-  const order = ['farmer', 'gatherer', 'warrior', 'woodcutter', 'fisher', 'hunter', 'builder', 'miner', 'scholar', 'merchant', 'priest'];
+  const order = ['farmer', 'gatherer', 'warrior', 'woodcutter', 'fisher', 'hunter', 'builder', 'miner', 'artisan', 'scholar', 'merchant', 'priest'];
   // what suits a villager: what they want, what they're skilled at, what they enjoy, and what their traits fit
-  const TRAIT_FIT = { farmer: ['greenthumb'], gatherer: ['greenthumb', 'swift'], hunter: ['tracker', 'keen', 'swift'], fisher: ['tracker'], woodcutter: ['strong', 'crafter'], miner: ['strong', 'tough', 'crafter'], builder: ['crafter'], warrior: ['veteran', 'brave', 'strong', 'bloodthirsty', 'commanding'], scholar: ['learned', 'bright', 'genius'], merchant: ['silver', 'greedy'], priest: ['pious', 'healer'] };
+  const TRAIT_FIT = { farmer: ['greenthumb'], gatherer: ['greenthumb', 'swift'], hunter: ['tracker', 'keen', 'swift'], fisher: ['tracker'], woodcutter: ['strong', 'crafter'], miner: ['strong', 'tough', 'crafter'], builder: ['crafter'], artisan: ['crafter'], warrior: ['veteran', 'brave', 'strong', 'bloodthirsty', 'commanding'], scholar: ['learned', 'bright', 'genius'], merchant: ['silver', 'greedy'], priest: ['pious', 'healer'] };
   const fit = (p, j) => (p.wantJob === j ? 30 : 0) + ((p.skill && p.skill[j]) || 0) * 0.6 + prefOf(p, j) * 2 + (TRAIT_FIT[j] || []).reduce((a, t) => a + (p.traits.indexOf(t) >= 0 ? 6 : 0), 0) - (j === 'warrior' && p.traits.indexOf('cowardly') >= 0 ? 12 : 0) - (j === 'warrior' && p.traits.indexOf('peaceful') >= 0 ? 6 : 0);
   for (const p of free) {
     let job = null, best = -1e9;
@@ -598,7 +609,7 @@ function settlementYear(s) {
       if (s.pop > 40 && chance(0.3)) logEvent('disaster', `Famine struck ${sName(s)}.`, s.x, s.y, false);
     }
   } else s.hungry = 0;
-  s.foodS = Math.min(s.foodS, s.pop * 4 + 30);
+  s.foodS = Math.min(s.foodS, (s.pop * 4 + 30) * (s.ugB && s.ugB[UGB.GRANARY] ? 1.5 : 1));
   s.wood = Math.min(s.wood, 80 + s.pop); s.stone = Math.min(s.stone, 80 + s.pop);
   // love, friendship, births
   const omF = G.omen && G.omen.fer ? G.omen.fer : 1;
@@ -642,7 +653,7 @@ function settlementYear(s) {
     if (p.age > max && chance(0.5)) killPerson(p, 'of old age');
   }
   if (oldest && !oldest.dead && ageY(oldest) >= 60 && s.oldestId !== oldest.id) { s.oldestId = oldest.id; story(oldest, '👴', `Became the oldest person in ${who(s)}.`); }
-  if (G.sMap.has(s.id)) positionsYear(s, k);
+  if (G.sMap.has(s.id)) { positionsYear(s, k); crimeYear(s, k); economyYear(s, k); underYear(s, k); if (s.ugB && s.ugB[UGB.SHRINE]) s.faith = (s.faith || 0) + 2; }
   if (G.sMap.has(s.id)) { disasterYear(s, k); if (s.blightT > 0) s.blightT -= TPY; townYear(s, k); }
   assignJobs(s, k);
   // happiness
@@ -1050,7 +1061,11 @@ function planAttacks(k) {
 
 /* ---------- realm yearly ---------- */
 const ERA_COST = [400, 900, 1900, 3600, 6000, 8500, 10500, 12500, 14500, 16500, 18500, 20500, 23000];
-function techCost(tc) { const t = TECHS[Math.min(tc, TECHS.length - 1)]; return ERA_COST[t.era] * (1 + 0.1 * (tc - ERA_START[t.era])); }
+// Without this, every era takes about 50 years and realms reach the stars by year 750. Later eras now
+// take progressively longer, so a long-lived world reaches the Space Age after well over a thousand
+// years at the default pace of discovery (sooner when one realm rules everything, later in a divided world).
+const ERA_PACE = [1, 1.1, 1.25, 1.4, 1.6, 1.9, 2.2, 2.6, 3, 3.4, 3.8, 4.2, 4.6];
+function techCost(tc) { const t = TECHS[Math.min(tc, TECHS.length - 1)]; return ERA_COST[t.era] * ERA_PACE[t.era] * (1 + 0.1 * (tc - ERA_START[t.era])); }
 function learnTech(k) {
   const t = TECHS[k.tech];
   k.tech++;
@@ -1221,6 +1236,7 @@ function kingdomYear(k) {
   if (G.laws.machines && hasTech(k, 'Artificial Minds') && k.lang !== 'synth' && k.sids.length >= 3 && chance(0.007 * (rulerTraits(k).includes('mad') ? 3 : 1))) machineUprising(k);
   if (k.wars.size) planAttacks(k);
   if (k.trade.size && chance(0.5)) spawnTrade(k);
+  if (chance(0.6)) spawnHaul(k);
   if (k.era >= 9 && hasTech(k, 'Rocketry') && cap && chance(0.25 + k.era * 0.03)) spawnRocket(cap, k);
   if (k.era >= 8 && k.sids.length >= 2 && chance(0.6)) spawnAirliner(k);
   if (k.tech >= TECHS.length && G.laws.ascension) {
@@ -1239,6 +1255,7 @@ function buildWonder(k, cap) {
   k.wonders.push(era); k.goldenT = Math.max(k.goldenT, 20);
   annal(k, 'wonder', `Completed ${ERAS[era].wonder} in ${who(cap)}, and a golden age began.`);
   logEvent('wonder', `${kSpan(k)} completed <b>${ERAS[era].wonder}</b> in ${sName(cap)}, the great wonder of the ${ERAS[era].n}. A golden age begins.`, cap.x, cap.y, true);
+  if (ERAS[era].wonder === 'The Star Gate') starGate(k, cap);
 }
 function greatPerson(k, forced) {
   const g = forced || pick(GREAT_KINDS);
@@ -1320,6 +1337,9 @@ function worldYear() {
   if (G.laws.diplomacy) diplomacy();
   if (G.laws.plots !== false) plotsYear();
   migrantsYear();
+  outlawYear();
+  economyWorldYear();
+  gatesYear();
   for (const u of G.units) if (u.kind === 'person' && !u.dead && u.sid < 0 && !u.grp && u.pers && chance(0.04)) { if (u.hermit) story(u, '🌲', pick(['Talked to a squirrel for an entire afternoon.', 'Built a tiny hut out of sticks and pride.', 'Was mistaken for a bush by a passing hunter.', 'Grew a beard (or something like one) down to the knees.'])); }
   if (G.omen) { if (--G.omen.t <= 0) { logEvent('omen', `${G.omen.n} has passed.`, -1, -1, false); G.omen = null; } }
   else if (G.laws.omens && y >= G.nextOmen) { startOmen(); G.nextOmen = y + randi(70, 170); }

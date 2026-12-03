@@ -113,12 +113,14 @@ function selectTool(id) {
 }
 function setBrush(v) { R.brush = clamp(v, 1, 14); $('#brush').value = R.brush; $('#brushV').textContent = R.brush; }
 function setSpeed(s) {
+  if (G.prehist) return;   // history runs flat out until it finishes or is stopped
   if (s === 0) G.paused = true; else { G.paused = false; G.speed = s; }
   document.querySelectorAll('#speed button').forEach(b => b.classList.toggle('on', G.paused ? b.dataset.s === '0' : +b.dataset.s === G.speed));
 }
 
 /* ---------- toasts & notes ---------- */
 function uiToast(e) {
+  if (G.prehist || BG) return;   // the history panel shows the highlights instead; other worlds keep their news to themselves
   const now = performance.now();
   UI.toastTimes = UI.toastTimes.filter(t => now - t < 2500);
   const major = ['era', 'ascend', 'evo', 'wonder', 'omen', 'rebel'].includes(e.cat);
@@ -149,7 +151,7 @@ function doInspect(wx, wy, multi) {
   let best = null, bs = -1;
   const rr = clamp(9 / R.cam.z, 0.5, 2.5);
   for (const u of G.units) {
-    if (u.dead || u.st === 'aboard' || (u.kind === 'person' && isIndoors(u))) continue;
+    if (u.dead || u.st === 'aboard' || (u.kind === 'person' && isIndoors(u)) || (u.z === -1) !== (R.layer === 'under')) continue;
     const r = u.kind === 'monster' ? 1.6 : u.kind === 'creature' ? Math.max(rr, CREATURES[u.type].size) : rr;
     const fly = (u.kind === 'monster' && (u.type === 'dragon' || u.type === 'ufo')) || (u.kind === 'creature' && CREATURES[u.type].fly);
     const yOff = fly ? 1 : u.kind === 'person' || u.kind === 'creature' ? 0.3 : 0;
@@ -191,12 +193,36 @@ function sparkSVG(arr) {
   const pts = a.map((v, i) => `${(i / (n - 1) * 100).toFixed(2)},${(38 - v / mx * 34).toFixed(2)}`).join(' ');
   return `<svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="Population history"><polygon points="0,40 ${pts} 100,40" fill="rgba(233,185,94,0.16)"/><polyline points="${pts}" fill="none" stroke="#e9b95e" stroke-width="1.5" vector-effect="non-scaling-stroke"/><circle cx="100" cy="${(38 - a[n - 1] / mx * 34).toFixed(2)}" r="2" fill="#e9b95e"/></svg>`;
 }
+// the town's stockpiles: raw materials, then what its artisans have made; short items are flagged
+function storesHTML(s, k) {
+  if (!s.ore) return '';
+  const item = key => {
+    const v = Math.floor(stockOf(s, key)), n = need(s, k, key);
+    if (v < 1 && n <= 0) return '';
+    return `<span class="chip${n > 0.6 ? ' low' : ''}">${GOOD_NAMES[key]} <b>${v}</b>${n > 0.6 ? ' <small>short</small>' : ''}</span>`;
+  };
+  const raw = ['wood', 'stone', ...ORE_KEYS].map(item).join('');
+  const made = GOOD_KEYS.map(item).join('');
+  return `<div class="sec"><h3>Stores</h3><div class="rel-list">${raw}</div>${made ? `<div class="label" style="margin-top:6px">Crafted</div><div class="rel-list">${made}</div>` : ''}</div>`;
+}
+function underLabel(s) {
+  const rooms = [];
+  for (let b = 1; b < UGB_INFO.length; b++) if (s.ugB[b]) rooms.push(s.ugB[b] > 1 ? `${s.ugB[b]} ${UGB_INFO[b].n.toLowerCase()}s` : UGB_INFO[b].n.toLowerCase());
+  return `${s.ugList.length} tunnels${s.ugSeams.length ? ` · ${s.ugSeams.length} deep seam${s.ugSeams.length > 1 ? 's' : ''}` : ''}${rooms.length ? ' · ' + rooms.join(', ') : ''}`;
+}
+function crimeLabel(s) {
+  const c = s.crime || 0;
+  const lvl = c < 0.12 ? 'Rare' : c < 0.25 ? 'Low' : c < 0.4 ? 'Common' : 'Rampant';
+  let jailed = 0; for (const p of s.people) if (p.jailT) jailed++;
+  const open = s.cases ? s.cases.length : 0;
+  return lvl + (jailed ? ` · ${jailed} locked up` : '') + (open ? ` · ${open} unsolved` : '');
+}
 function inspSettlement(s) {
   const k = G.kMap.get(s.kid); if (!k) return '';
   const L = G.lineages[s.lin], r = G.rMap.get(s.rel);
   const hc = s.happy < 0.35 ? 'var(--war)' : s.happy > 0.65 ? 'var(--peace)' : 'var(--gold)';
   return `<button class="close" data-act="close" aria-label="Close">✕</button>
-  <div class="i-eyebrow">${TIERS[s.tier]}${s.isCap ? ' · Capital' : ''} · Founded ${s.founded}</div>
+  <div class="i-eyebrow">${TIERS[s.tier]}${s.isCap ? ', the capital' : ''}, founded in Year ${s.founded}</div>
   <div class="i-title">${esc(s.name)}</div>
   <div class="i-sub">${kChip(k)}
     ${s.plague ? `<span class="chip bad">🦠 ${esc(s.plague.name)}</span>` : ''}
@@ -207,10 +233,14 @@ function inspSettlement(s) {
     <div><span class="label">People</span><b>${s.pop} / ${s.housing} homes</b></div>
     <div><span class="label">Age</span><b>${ERAS[k.era].s}</b></div>
     <div><span class="label">Food stored</span><b>${Math.floor(s.foodS)}</b></div>
-    <div><span class="label">Wood · Stone · Gold</span><b>${Math.floor(s.wood)} · ${Math.floor(s.stone)} · ${Math.floor(s.gold)}</b></div>
+    <div><span class="label">Treasury</span><b>${Math.floor(s.gold)} gold</b></div>
     <div><span class="label">Buildings</span><b>${s.nb} · ${s.farms} fields</b></div>
     <div><span class="label">Status</span><b>${s.plan ? 'Building' : s.alarm > 0 ? 'Under attack' : 'Calm'}</b></div>
+    <div style="grid-column: 1 / -1"><span class="label">Crime</span><b>${crimeLabel(s)}</b></div>
+    <div><span class="label">Justice</span><b title="${esc(COURTS[courtOf(k)].d)}">${COURTS[courtOf(k)].n}</b></div>
+    ${s.ugList && s.ugList.length > 1 ? `<div><span class="label">Below ground</span><b>${underLabel(s)}</b></div>` : ''}
   </div>
+  ${storesHTML(s, k)}
   ${G.uMap.get(s.mayor) || G.uMap.get(s.captain) ? `<div class="sec"><h3>Office holders</h3>${G.uMap.get(s.mayor) ? `<div class="label">🎖️ Mayor</div>${personRow(G.uMap.get(s.mayor))}` : ''}${G.uMap.get(s.captain) ? `<div class="label">🛡️ Captain of the guard</div>${personRow(G.uMap.get(s.captain))}` : ''}</div>` : ''}
   ${residentsHTML(s, k)}
   <span class="label">Contentment ${s.happy < 0.32 ? '· revolt brewing' : ''}</span><div class="bar" style="margin-top:4px"><i style="width:${s.happy * 100}%;background:${hc}"></i></div>
@@ -245,7 +275,7 @@ function inspKingdom(k) {
   const plotsN = G.plots.filter(p => p.kid === k.id && p.status === 'brewing').length;
   const saga = realmSaga(k);
   return `<button class="close" data-act="close" aria-label="Close">✕</button>
-  <div class="i-eyebrow">${GOVS[k.gov].n} · ${alive ? 'Founded ' + k.founded : (k.ascended ? 'Ascended ' + k.ascended : 'Fell ' + k.fell)}</div>
+  <div class="i-eyebrow">${GOVS[k.gov].n}, ${alive ? 'founded in Year ' + k.founded : (k.ascended ? 'ascended in Year ' + k.ascended : 'fell in Year ' + k.fell)}</div>
   <div class="i-title" style="color:${k.css}">${esc(kName(k))}</div>
   ${k.motto ? `<div class="motto">“${esc(k.motto)}”</div>` : ''}
   <div class="i-sub">
@@ -267,6 +297,7 @@ function inspKingdom(k) {
     <div><span class="label">Settlements</span><b>${k.sids.length}</b></div>
     <div><span class="label">Capital</span><b>${cap ? esc(cap.name) : '—'}</b></div>
     <div><span class="label">Peak</span><b>${fmtNum(k.peakPop)}</b></div>
+    <div><span class="label">Courts</span><b title="${esc(COURTS[courtOf(k)].d)}">${COURTS[courtOf(k)].n}</b></div>
   </div>
   ${sparkSVG(k.hist)}
   <div class="sec"><h3>Knowledge ${done ? '· complete' : `· next: ${esc(TECHS[k.tech].n)}`}</h3>
@@ -460,7 +491,7 @@ function inspPerson(u) {
     <div class="actions">${trackBtn()}<button class="act ${u.fav ? 'primary' : ''}" data-act="fav">${u.fav ? '★ Remembered' : '☆ Remember'}</button></div>`;
   }
   const g = u.grp ? G.groups.get(u.grp) : null;
-  const doing = u.st === 'fight' ? 'Fighting' : u.st === 'flee' ? 'Fleeing' : u.st === 'aboard' ? 'At sea' : g ? (g.type === 'squad' ? 'Marching to war' : g.type === 'settlers' ? 'Seeking new land' : 'Wandering') : u.st === 'work' ? 'Working' : u.st === 'go' ? 'Heading out to work' : u.st === 'back' ? 'Heading home' : u.st === 'home' ? 'Resting at home' : u.sid < 0 ? 'Homeless' : 'Idle';
+  const doing = u.jailT ? (u.jailKind === 'penance' ? 'Doing penance' : u.jailKind === 'correction' ? 'In correction' : 'In prison') + ` · ${u.jailT} yr${u.jailT > 1 ? 's' : ''} left` : u.outlaw && u.sid < 0 ? 'On the run' : u.st === 'fight' ? 'Fighting' : u.st === 'flee' ? 'Fleeing' : u.st === 'aboard' ? 'At sea' : g ? (g.type === 'squad' ? 'Marching to war' : g.type === 'settlers' ? 'Seeking new land' : 'Wandering') : u.st === 'work' ? 'Working' : u.st === 'go' ? 'Heading out to work' : u.st === 'back' ? 'Heading home' : u.st === 'home' ? 'Resting at home' : u.sid < 0 ? 'Homeless' : 'Idle';
   const isRuler = k && k.rulerId === u.id;
   const traitOpts = ALL_TRAITS().filter(t => u.traits.indexOf(t) < 0).sort((a, b) => traitInfo(a).n.localeCompare(traitInfo(b).n));
   return `<button class="close" data-act="close" aria-label="Close">✕</button>
@@ -599,6 +630,13 @@ function renderInspector() {
   const bk = UI.back.length && body ? UI.back[UI.back.length - 1] : null;
   const back = bk ? `<button class="backbtn" data-act="back">← Back to ${esc(tabLabel(bk))}</button>` : '';
   el.innerHTML = strip + back + body; el.hidden = false; el.scrollTop = st;
+  el.style.setProperty('--spine', spineColor(v));
+}
+// the inspector's left edge takes the colour of the realm the selected thing belongs to
+function spineColor(v) {
+  if (!v) return '';
+  const k = v.type === 'kingdom' ? G.kMap.get(v.id) : v.type === 'settlement' ? (G.sMap.get(v.id) ? G.kMap.get(G.sMap.get(v.id).kid) : null) : v.type === 'unit' ? (G.uMap.get(v.id) ? G.kMap.get(G.uMap.get(v.id).kid) : null) : null;
+  return k ? k.css : '';
 }
 function onInspectorClick(e) {
   const mo = e.target.closest('[data-more]');
@@ -699,6 +737,7 @@ function renderPanel(first) {
     case 'lineage': $('#sheetTitle').textContent = 'Tree of Peoples'; tools.innerHTML = ''; body.innerHTML = renderLineage(); break;
     case 'news': $('#sheetTitle').textContent = 'The World Herald'; tools.innerHTML = newsTools(); body.innerHTML = renderNews(); break;
     case 'family': $('#sheetTitle').textContent = 'Ancestry'; tools.innerHTML = ''; body.innerHTML = renderFamily(); break;
+    case 'atlas': $('#sheetTitle').textContent = 'Atlas of Worlds'; tools.innerHTML = ''; body.innerHTML = renderAtlas(); break;
     case 'laws': if (!first) return; $('#sheetTitle').textContent = 'World Rules'; tools.innerHTML = ''; body.innerHTML = renderLaws(); bindLaws(); break;
   }
   if (!first) body.scrollTop = st;
@@ -797,19 +836,21 @@ function renderChronicle() {
 function renderAlmanac() {
   const living = new Set(G.settlements.map(s => s.lin)).size;
   const fallen = G.stats.fallen;
-  const tiles = [
-    ['Year', year().toLocaleString('en-US')], ['World population', fmtNum(G.worldPop)], ['Peak population', fmtNum(G.stats.peakPop)],
-    ['Realms standing', G.kingdoms.length], ['Realms fallen', fallen], ['Settlements', G.settlements.length],
-    ['Peoples alive', living], ['New species', G.stats.species], ['Faiths', G.religions.length],
-    ['Wars declared', G.stats.wars], ['Battles', G.stats.battles], ['Atomic strikes', G.stats.nukes], ['Ascended', G.stats.ascended]
+  const v = G.stats.verdicts || {};
+  const trials = Object.entries(v).filter(([key]) => key !== 'wrongful' && key !== 'none').reduce((n, [, c]) => n + c, 0);
+  const ledger = [
+    ['People', [['Alive today', fmtNum(G.worldPop)], ['At the peak', fmtNum(G.stats.peakPop)], ['Peoples still living', living], ['New species', G.stats.species]]],
+    ['Realms', [['Standing', G.kingdoms.length], ['Fallen', fallen], ['Settlements', G.settlements.length], ['Faiths', G.religions.length]]],
+    ['Strife', [['Wars declared', G.stats.wars], ['Battles', G.stats.battles], ['Trials held', fmtNum(trials)], ['Atomic strikes', G.stats.nukes]]],
+    ['Delving and trade', [['Tunnels dug', fmtNum(G.ugTunnels || 0)], ['Mines run dry', G.depleted || 0], ['Goods traded', fmtNum(Math.round(G.stats.traded || 0)) + ' coins'], ['Ascended realms', G.stats.ascended]]],
   ];
   const firsts = ERAS.map((e, i) => { const f = G.firsts[i]; return `<div><span>${e.n} ${f ? `· <b style="color:${f.css}">${esc(f.name)}</b>` : '<span style="color:var(--faint)">· not yet reached</span>'}</span><span class="y">${f ? 'Year ' + f.year.toLocaleString('en-US') : ''}</span></div>`; }).join('');
   const wonders = ERAS.map((e, i) => { const w = G.wonders[i]; return w ? `<div><span><b>${esc(w.name)}</b> · ${esc(w.city)}, <span style="color:${w.css}">${esc(w.kname)}</span>${w.destroyed ? ' <span style="color:var(--war)">(destroyed)</span>' : ''}</span><span class="y">Year ${w.year.toLocaleString('en-US')}</span></div>` : ''; }).join('');
   const rank = G.kingdoms.slice().sort((a, b) => b.pop - a.pop).slice(0, 12);
-  return `<div class="tiles">${tiles.map(([l, v]) => `<div class="tile"><span class="label">${l}</span><b>${v}</b></div>`).join('')}</div>
+  return `<div class="ledger">${ledger.map(([h, rows]) => `<section><h3>${h}</h3><dl>${rows.map(([l, v]) => `<div><dt>${l}</dt><dd>${v}</dd></div>`).join('')}</dl></section>`).join('')}</div>
   <div class="grid2">
-    <div><h2 class="h">Share of the world's people</h2><div class="chartbox"><canvas id="chShare" aria-label="Share of world population by realm over time"></canvas><div class="tip" id="tipShare"></div></div><div class="legend" id="lgShare"></div></div>
-    <div><h2 class="h">World population</h2><div class="chartbox"><canvas id="chPop" aria-label="World population over time, logarithmic scale"></canvas><div class="tip" id="tipPop"></div></div><p class="note">Logarithmic scale: each gridline is ten times the one below.</p></div>
+    <div><h2 class="h">Share of the world's people</h2><div class="chartbox"><canvas id="chShare" aria-label="Share of world population by realm over time"></canvas><i class="xhair" id="xhShare"></i><div class="tip" id="tipShare"></div></div><div class="legend" id="lgShare"></div></div>
+    <div><h2 class="h">World population</h2><div class="chartbox"><canvas id="chPop" aria-label="World population over time, logarithmic scale"></canvas><i class="xhair" id="xhPop"></i><div class="tip" id="tipPop"></div></div><p class="note">Logarithmic scale: each gridline is ten times the one below.</p></div>
   </div>
   <div class="grid2">
     <div><h2 class="h">The great realms</h2><div class="scroll-x"><table class="rank"><thead><tr><th>Realm</th><th>Age</th><th style="text-align:right">People</th><th style="text-align:right">Cities</th></tr></thead><tbody>
@@ -829,64 +870,87 @@ function chartCanvas(id) {
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { cv, c, w, h };
 }
+// chart ink comes from the theme so the charts match the panels around them
+function chartInk() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = n => cs.getPropertyValue(n).trim();
+  return { surface: v('--ink-0') || '#151a28', text: v('--ink') || '#ece3cc', muted: v('--muted') || '#a4a294', grid: 'rgba(236,227,204,0.08)', accent: v('--gold') || '#d8a443', font: '12px "Alegreya Sans", system-ui, sans-serif' };
+}
 function drawCharts() {
-  const H = G.hist;
-  // share chart
+  const H = G.hist, I = chartInk();
+  // share of the world's people: one band per great realm, in the colour it wears on the map
   const A = chartCanvas('chShare');
   if (A) {
     const { c, w, h } = A;
-    const pad = { l: 36, r: 8, t: 8, b: 22 };
+    const pad = { l: 38, r: 8, t: 8, b: 22 };
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
-    c.font = '11px "IBM Plex Mono", monospace'; c.fillStyle = '#9ea3b3';
-    if (H.length < 2) { c.fillText('Waiting for history to accumulate…', pad.l, h / 2); }
+    c.font = I.font; c.fillStyle = I.muted;
+    if (H.length < 2) { c.fillText('History is still being written. Check back in a few years.', pad.l, h / 2); }
     else {
       const peak = new Map();
       for (const r of H) for (const id in r.k) peak.set(+id, Math.max(peak.get(+id) || 0, r.k[id]));
       const top = [...peak.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(e => e[0]);
-      const series = top.map(id => { const k = G.kMap.get(id); return { id, name: k ? kName(k) : '?', col: k ? k.css : '#888' }; });
-      series.push({ id: -1, name: 'All others', col: '#4a5063' });
+      const series = top.map(id => { const k = G.kMap.get(id); return { id, name: k ? kName(k) : 'A fallen realm', col: k ? k.css : '#6b6d7a' }; });
+      series.push({ id: -1, name: 'All others', col: '#3d4357' });
       const y0 = H[0].y, y1 = H[H.length - 1].y;
       const X = y => pad.l + (y - y0) / Math.max(1, y1 - y0) * pw;
-      const shares = H.map(r => { const tot = r.t || 1; let acc = 0; const v = top.map(id => (r.k[id] || 0) / tot); acc = v.reduce((a, b) => a + b, 0); v.push(Math.max(0, 1 - acc)); return v; });
-      // grid
-      c.strokeStyle = 'rgba(236,222,190,0.08)'; c.lineWidth = 1;
+      const shares = H.map(r => { const tot = r.t || 1; const v = top.map(id => (r.k[id] || 0) / tot); const acc = v.reduce((a, b) => a + b, 0); v.push(Math.max(0, 1 - acc)); return v; });
+      c.strokeStyle = I.grid; c.lineWidth = 1;
       for (const g of [0, 0.5, 1]) { const yy = pad.t + ph * (1 - g); c.beginPath(); c.moveTo(pad.l, yy); c.lineTo(pad.l + pw, yy); c.stroke(); c.fillText(Math.round(g * 100) + '%', 2, yy + 4); }
       let base = H.map(() => 0);
+      const ends = [];
       series.forEach((s, si) => {
         c.beginPath();
         H.forEach((r, i) => { const yy = pad.t + ph * (1 - (base[i] + shares[i][si])); if (i) c.lineTo(X(r.y), yy); else c.moveTo(X(r.y), yy); });
         for (let i = H.length - 1; i >= 0; i--) c.lineTo(X(H[i].y), pad.t + ph * (1 - base[i]));
         c.closePath(); c.fillStyle = s.col; c.fill();
-        c.strokeStyle = '#0e1322'; c.lineWidth = 1; c.stroke();
+        // a 2px gap in the panel colour between neighbouring bands
+        c.strokeStyle = I.surface; c.lineWidth = 2; c.stroke();
+        const L = H.length - 1;
+        ends.push({ s, mid: base[L] + shares[L][si] / 2, v: shares[L][si] });
         base = base.map((b, i) => b + shares[i][si]);
       });
+      // name the three largest bands where they end, in text ink with a halo
+      c.textAlign = 'right'; c.font = '600 12px "Alegreya Sans", system-ui, sans-serif';
+      for (const e of ends.filter(e => e.s.id !== -1 && e.v > 0.12).sort((a, b) => b.v - a.v).slice(0, 3)) {
+        const yy = pad.t + ph * (1 - e.mid) + 4;
+        c.lineWidth = 3; c.strokeStyle = 'rgba(12,15,24,0.75)'; c.strokeText(e.s.name, pad.l + pw - 6, yy);
+        c.fillStyle = I.text; c.fillText(e.s.name, pad.l + pw - 6, yy);
+      }
+      c.textAlign = 'left'; c.font = I.font; c.fillStyle = I.muted;
       xTicks(c, y0, y1, X, pad.t + ph + 15);
       $('#lgShare').innerHTML = series.map(s => `<span><i style="background:${s.col}"></i>${esc(s.name)}</span>`).join('');
       UI.chartData.share = { H, series, shares, X, pad, pw, ph, w };
     }
   }
+  // world population, on a log scale so the first campfires and the last cities share one chart
   const B = chartCanvas('chPop');
   if (B) {
     const { c, w, h } = B;
-    const pad = { l: 40, r: 8, t: 8, b: 22 };
+    const pad = { l: 40, r: 10, t: 8, b: 22 };
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
-    c.font = '11px "IBM Plex Mono", monospace'; c.fillStyle = '#9ea3b3';
-    if (H.length < 2) { c.fillText('Waiting for history to accumulate…', pad.l, h / 2); }
+    c.font = I.font; c.fillStyle = I.muted;
+    if (H.length < 2) { c.fillText('History is still being written. Check back in a few years.', pad.l, h / 2); }
     else {
       const y0 = H[0].y, y1 = H[H.length - 1].y;
       const mx = Math.max(10, ...H.map(r => r.t));
       const top = Math.ceil(Math.log10(mx));
       const Y = v => pad.t + ph * (1 - Math.log10(Math.max(1, v)) / top);
       const X = y => pad.l + (y - y0) / Math.max(1, y1 - y0) * pw;
-      c.strokeStyle = 'rgba(236,222,190,0.08)';
+      c.strokeStyle = I.grid; c.lineWidth = 1;
       for (let e = 0; e <= top; e += top > 6 ? 2 : 1) { const yy = Y(Math.pow(10, e)); c.beginPath(); c.moveTo(pad.l, yy); c.lineTo(pad.l + pw, yy); c.stroke(); c.fillText(['1', '10', '100', '1k', '10k', '100k', '1M', '10M', '100M', '1B', '10B', '100B'][e] || '', 2, yy + 4); }
       c.beginPath(); H.forEach((r, i) => { if (i) c.lineTo(X(r.y), Y(r.t)); else c.moveTo(X(r.y), Y(r.t)); });
       c.lineTo(X(y1), pad.t + ph); c.lineTo(X(y0), pad.t + ph); c.closePath();
-      c.fillStyle = 'rgba(233,185,94,0.14)'; c.fill();
+      c.fillStyle = 'rgba(216,164,67,0.12)'; c.fill();
       c.beginPath(); H.forEach((r, i) => { if (i) c.lineTo(X(r.y), Y(r.t)); else c.moveTo(X(r.y), Y(r.t)); });
-      c.strokeStyle = '#e9b95e'; c.lineWidth = 2; c.stroke();
-      const L = H[H.length - 1]; c.fillStyle = '#e9b95e'; c.beginPath(); c.arc(X(L.y), Y(L.t), 4, 0, TAU); c.fill();
-      c.fillStyle = '#9ea3b3';
+      c.strokeStyle = I.accent; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke();
+      // the present: an 8px marker ringed in the panel colour, labelled with today's count
+      const L = H[H.length - 1];
+      c.fillStyle = I.surface; c.beginPath(); c.arc(X(L.y), Y(L.t), 6, 0, TAU); c.fill();
+      c.fillStyle = I.accent; c.beginPath(); c.arc(X(L.y), Y(L.t), 4, 0, TAU); c.fill();
+      c.textAlign = 'right'; c.fillStyle = I.text; c.font = '600 12px "Alegreya Sans", system-ui, sans-serif';
+      c.fillText(fmtNum(L.t), X(L.y) - 10, Math.max(pad.t + 12, Y(L.t) - 8));
+      c.textAlign = 'left'; c.font = I.font; c.fillStyle = I.muted;
       xTicks(c, y0, y1, X, pad.t + ph + 15);
       UI.chartData.pop = { H, X, Y, pad, pw, ph, w };
     }
@@ -897,7 +961,7 @@ function xTicks(c, y0, y1, X, ty) {
   for (let k = 0; k <= n; k++) {
     const y = Math.round(y0 + (y1 - y0) * k / n);
     c.textAlign = k === 0 ? 'left' : k === n ? 'right' : 'center';
-    c.fillText(y.toLocaleString('en-US'), X(y), ty);
+    c.fillText('Year ' + y.toLocaleString('en-US'), X(y), ty);
   }
   c.textAlign = 'left';
 }
@@ -906,18 +970,21 @@ function chartHover(e) {
   if (cv.id !== 'chShare' && cv.id !== 'chPop') return;
   const rect = cv.getBoundingClientRect();
   const mx = e.clientX - rect.left;
-  const tip = cv.id === 'chShare' ? $('#tipShare') : $('#tipPop');
-  const D = cv.id === 'chShare' ? UI.chartData.share : UI.chartData.pop;
+  const share = cv.id === 'chShare';
+  const tip = share ? $('#tipShare') : $('#tipPop'), xh = share ? $('#xhShare') : $('#xhPop');
+  const D = share ? UI.chartData.share : UI.chartData.pop;
   if (!D || !D.H || D.H.length < 2) return;
   let bi = 0, bd = 1e9;
   D.H.forEach((r, i) => { const d = Math.abs(D.X(r.y) - mx); if (d < bd) { bd = d; bi = i; } });
   const r = D.H[bi];
   let html = `<b>Year ${r.y.toLocaleString('en-US')}</b><br>`;
-  if (cv.id === 'chShare') {
-    D.series.forEach((s, si) => { const v = D.shares[bi][si]; if (v > 0.004) html += `<span style="color:${s.col}">■</span> ${esc(s.name)} — ${(v * 100).toFixed(1)}%<br>`; });
-  } else html += `${fmtNum(r.t)} people`;
+  if (share) {
+    D.series.map((s, si) => [s, D.shares[bi][si]]).filter(([, v]) => v > 0.004).sort((a, b) => b[1] - a[1])
+      .forEach(([s, v]) => { html += `<span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${s.col};margin-right:6px"></span>${esc(s.name)}: <b>${(v * 100).toFixed(1)}%</b><br>`; });
+  } else html += `<b>${fmtNum(r.t)}</b> people alive`;
   tip.innerHTML = html; tip.style.display = 'block';
   const x = D.X(r.y);
+  xh.style.left = x + 'px'; xh.style.display = 'block';
   tip.style.left = Math.min(x + 12, rect.width - tip.offsetWidth - 4) + 'px'; tip.style.top = '10px';
 }
 function renderLineage() {
@@ -990,8 +1057,11 @@ const LAW_DEFS = [
       { k: 'infidelityRate', n: 'How often they stray', d: '', type: 'range', min: 0, max: 3, step: 0.1, fmt: v => v.toFixed(1) + '×' },
       { k: 'socialPace', n: 'Social life', d: 'How quickly friendships, feuds and romances develop.', type: 'range', min: 0.3, max: 2.5, step: 0.1, fmt: v => v.toFixed(1) + '×' },
       { k: 'cooperation', n: 'Neighbors help each other', d: 'Villagers ask each other for help and organize hunts, barn raisings and militias.', type: 'bool' },
-      { k: 'crime', n: 'Crime', d: 'Theft and the trials that follow.', type: 'bool' },
-      { k: 'justice', n: 'Justice', d: 'How harshly rulers punish crime.', type: 'select', options: [['lenient', 'Lenient'], ['normal', 'Depends on the ruler'], ['harsh', 'Harsh']] },
+      { k: 'crime', n: 'Crime', d: 'Theft, murder and the trials that follow.', type: 'bool' },
+      { k: 'crimeRate', n: 'Crime rate', d: 'How readily unhappy, hungry or unequal towns turn to crime.', type: 'range', min: 0, max: 3, step: 0.25, fmt: v => v.toFixed(2) + '×' },
+      { k: 'prisons', n: 'Prisons', d: 'Towns can lock up convicts instead of fining or exiling them.', type: 'bool' },
+      { k: 'outlaws', n: 'Outlaws', d: 'Exiles and runaways band together and found hideouts in the wilds.', type: 'bool' },
+      { k: 'justice', n: 'Justice', d: 'How harshly rulers punish crime.', type: 'select', options: [['lenient', 'Lenient'], ['normal', 'Depends on the realm'], ['harsh', 'Harsh']] },
       { k: 'violence', n: 'Deadly brawls', d: 'How often fistfights end in a death.', type: 'range', min: 0, max: 3, step: 0.1, fmt: v => v.toFixed(1) + '×' },
       { k: 'breakdowns', n: 'Breakdowns', d: 'Miserable villagers may sulk, throw tantrums or go berserk.', type: 'bool' },
       { k: 'mayors', n: 'Mayors & captains', d: 'Towns choose leaders of their own.', type: 'bool' },
@@ -1011,6 +1081,10 @@ const LAW_DEFS = [
       { k: 'inventions', n: 'Inventions', d: 'Villagers invent things. The popular ones spread and get improved.', type: 'bool' },
       { k: 'artifacts', n: 'Artifacts', d: 'How often inspired villagers craft legendary items.', type: 'range', min: 0, max: 4, step: 0.1, fmt: v => v.toFixed(1) + '×' },
       { k: 'gold', n: 'Gold & money', d: 'Villagers discover gold, decide it has value, and mine it from veins.', type: 'bool' },
+      { k: 'finite', n: 'Finite resources', d: 'Forests can be cut down and mines run dry. Off: the land never runs out.', type: 'bool' },
+      { k: 'richness', n: 'Mineral wealth', d: 'How much copper, iron, coal, gold, silver and gems lie in the hills. Applies to new worlds.', type: 'range', min: 0.25, max: 3, step: 0.25, fmt: v => v.toFixed(2) + '×' },
+      { k: 'crafts', n: 'Crafts', d: 'Artisans turn timber, stone and metal into tools, arms and jewelry.', type: 'bool' },
+      { k: 'underground', n: 'Delving', d: 'Miners tunnel into the rock below, following seams, breaking into caverns and carving halls.', type: 'bool' },
       { k: 'expeditions', n: 'Expeditions', d: 'Hunters, woodcutters and miners travel beyond the borders for resources.', type: 'bool' },
       { k: 'setbacks', n: 'Disasters cost knowledge', d: 'Fires, floods and plagues can erase what a town had learned.', type: 'bool' },
     ]
@@ -1071,7 +1145,7 @@ function bindLaws() {
 
 /* ---------- title screen ---------- */
 const SIZES = { small: [192, 120, 'Small'], medium: [256, 160, 'Medium'], large: [320, 200, 'Large'] };
-const TITLE = { type: 'continents', size: 'medium', start: 'peoples', species: 'random' };
+const TITLE = { type: 'continents', size: 'medium', start: 'peoples', species: 'random', hist: 0 };
 const START_MODES = {
   peoples: ['Six peoples', 'Six wandering bands of different peoples, each looking for a home. Expect rivalries early.'],
   couple: ['Two villagers', 'Just two people in an empty world. Their children carry the bloodline, with only the odd lone stranger stumbling out of the hills to marry in. From a campfire to an empire, or to extinction.'],
@@ -1088,6 +1162,7 @@ function buildTitle() {
   const syncStart = () => { $('#fSpRow').hidden = TITLE.start !== 'couple'; $('#fStartNote').textContent = START_MODES[TITLE.start][1]; };
   seg('#fStart', Object.keys(START_MODES).map(k => [k, START_MODES[k][0]]), TITLE.start, v => { TITLE.start = v; syncStart(); });
   seg('#fSpecies', [['random', '🎲 Random']].concat(PEOPLES.map(k => [k, `${SPECIES[k].icon} ${SPECIES[k].name}`])), TITLE.species, v => TITLE.species = v);
+  seg('#fHist', HIST_OPTS.map(([y, n]) => [y, n]), TITLE.hist, v => TITLE.hist = +v);
   syncStart();
   $('#fSeed').value = randi(1000, 999999);
   $('#fGo').addEventListener('click', () => startFromTitle(false));
@@ -1103,13 +1178,15 @@ function startFromTitle(blank) {
   const start = blank ? 'none' : TITLE.start;
   newWorld({ W, H, seed, type: blank ? 'blank' : TITLE.type, start, species: TITLE.species });
   showTitle(false);
-  if (blank) { selectCat('terrain'); selectTool('raise'); uiNote('Raise land from the ocean, then add life from the Life tab.'); }
+  if (!blank && TITLE.hist > 0) startPrehistory(TITLE.hist);
+  else if (blank) { selectCat('terrain'); selectTool('raise'); uiNote('Raise land from the ocean, then add life from the Life tab.'); }
   else if (start === 'peoples') uiNote('Six peoples are searching for land. Speed up time to watch them grow.');
   else if (start === 'couple') uiNote('Two people, one world. Both are pinned in tabs on the right. Their story starts now.');
   $('#fSeed').value = randi(1000, 999999);
 }
 function uiExtinction() {
-  if (!$('#title').hidden) return;
+  if (BG || !$('#title').hidden) return;   // a world out of sight dies quietly; the Atlas shows it
+  if (G.prehist) finishPrehistory(true);
   setSpeed(0);
   $('#extSaga').innerHTML = worldSaga().map(it => `<p>${tx(it.t)}</p>`).join('');
   $('#extinct').hidden = false;
@@ -1187,6 +1264,8 @@ function bindInput() {
     if (k >= '1' && k <= '5') { setSpeed([1, 3, 10, 30, 100][+k - 1]); return; }
     if (k === '[') setBrush(R.brush - 1);
     else if (k === ']') setBrush(R.brush + 1);
+    else if (k === 'u' || k === 'U') toggleLayer();
+    else if (k === 'o' || k === 'O') openPanel('atlas');
     else if (k === 'm' || k === 'M') { const sel = $('#mapmode'); sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length; setMapMode(sel.value); }
     else if (k === 'c' || k === 'C') UI.modal === 'chronicle' ? closePanel() : openPanel('chronicle');
     else if (k === 'h' || k === 'H') UI.modal === 'almanac' ? closePanel() : openPanel('almanac');
@@ -1217,14 +1296,27 @@ function zoomAt(sx, sy, f) {
   const [wx2, wy2] = toWorld(sx, sy);
   R.cam.x += wx - wx2; R.cam.y += wy - wy2; clampCam();
 }
-function setMapMode(m) { R.mode = m; $('#mapmode').value = m; G.dirtyPol = true; R.lastPol = 0; }
+// surface or the rock below
+function toggleLayer(to) {
+  R.layer = to || (R.layer === 'under' ? 'surface' : 'under');
+  const b = $('#layerBtn'); b.classList.toggle('on', R.layer === 'under'); b.setAttribute('aria-pressed', R.layer === 'under');
+  if (R.layer === 'under' && G.ug) G.ugDirty = true;
+}
+function setMapMode(m) {
+  R.mode = m; $('#mapmode').value = m; G.dirtyPol = true; R.lastPol = 0;
+  const lg = $('#resLegend');
+  lg.hidden = m !== 'resources';
+  if (!lg.hidden) lg.innerHTML = DEPOSITS.slice(1).map(D => `<span><i style="background:${D.col}"></i>${D.n}</span>`).join('') + '<span><i style="background:rgba(120,84,40,0.6)"></i>Thinned forest</span>';
+}
 
 function initUI() {
   buildGodBar();
   buildTitle();
   bindInput();
+  bindPrehist();
   $('#speed').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setSpeed(+b.dataset.s); });
   $('#mapmode').addEventListener('change', e => setMapMode(e.target.value));
+  $('#layerBtn').addEventListener('click', () => toggleLayer());
   $('#navs').addEventListener('click', e => { const b = e.target.closest('[data-panel]'); if (b) openPanel(b.dataset.panel); });
   $('#boardToggle').addEventListener('click', () => { const b = $('#board'); b.classList.toggle('min'); $('#boardToggle').textContent = b.classList.contains('min') ? 'Show' : 'Hide'; });
   $('#boardList').addEventListener('click', e => { const b = e.target.closest('.krow'); if (!b) return; const k = G.kMap.get(+b.dataset.id); if (!k) return; focusOn(k.cx + 0.5, k.cy + 0.5, Math.max(R.cam.z, 8)); selectView({ type: 'kingdom', id: k.id }); });
@@ -1256,6 +1348,7 @@ function initUI() {
     renderTraitPicker();
   });
   $('#sheetBody').addEventListener('click', e => {
+    if (atlasClick(e)) return;
     // ancestry tree
     const fr = e.target.closest('[data-froot]'); if (fr) { UI.fam.root = +fr.dataset.froot; UI.fam.sel = UI.fam.root; UI.fam.mode = 'down'; renderPanel(true); return; }
     const fs = e.target.closest('[data-fsel]'); if (fs) { UI.fam.sel = +fs.dataset.fsel; renderPanel(false); return; }
@@ -1283,7 +1376,7 @@ function initUI() {
     if (ev && +ev.dataset.x >= 0) { closePanel(); focusOn(+ev.dataset.x + 0.5, +ev.dataset.y + 0.5, 14); }
   });
   $('#sheetBody').addEventListener('pointermove', chartHover);
-  $('#sheetBody').addEventListener('pointerleave', () => document.querySelectorAll('.tip').forEach(t => t.style.display = 'none'));
+  $('#sheetBody').addEventListener('pointerleave', () => document.querySelectorAll('.tip, .xhair').forEach(t => t.style.display = 'none'));
   $('#mini').addEventListener('click', e => {
     const r = e.target.getBoundingClientRect();
     focusOn((e.clientX - r.left) / r.width * G.W, (e.clientY - r.top) / r.height * G.H);
@@ -1319,11 +1412,11 @@ function uiFrame(now, dt) {
     clampCam();
   }
   if (R.mouse.in) { const [wx, wy] = toWorld(R.mouse.x, R.mouse.y); R.mouse.wx = wx; R.mouse.wy = wy; }
-  if (now - UI.lastUI > 300) { UI.lastUI = now; updateTopBar(); renderBoard(); }
+  if (now - UI.lastUI > 300) { UI.lastUI = now; updateTopBar(); renderBoard(); if (G.prehist) renderPrehist(); }
   if (now - UI.lastInsp > 700 && (R.sel || (UI.tabs.length && !UI.inspHidden)) && !$('#insp').matches(':hover')) { UI.lastInsp = now; renderInspector(); }
   if (now - UI.lastHover > 120) { UI.lastHover = now; updateHover(); }
   if (now - UI.lastMini > 600 && window.innerWidth > 860) { UI.lastMini = now; drawMinimap($('#mini')); }
-  const liveTab = UI.modal === 'news' || UI.modal === 'almanac' || (UI.modal === 'chronicle' && (UI.chronTab === 'events' || UI.chronTab === 'intrigue'));
+  const liveTab = UI.modal === 'news' || UI.modal === 'almanac' || UI.modal === 'atlas' || (UI.modal === 'chronicle' && (UI.chronTab === 'events' || UI.chronTab === 'intrigue'));
   if (UI.modal && liveTab && now - UI.lastModal > 1500) {
     UI.lastModal = now;
     const sb = $('#sheetBody');

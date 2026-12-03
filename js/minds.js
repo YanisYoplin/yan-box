@@ -318,6 +318,7 @@ const FIRST_JOB = {
   fisher: ['Learned that fish live in the water. Big day.', 'Caught their first fish by falling on it.'],
   woodcutter: ['Worked out which end of the axe goes into the tree.', 'Felled their first tree. In the wrong direction.'],
   miner: ['Discovered that rocks have more rocks inside them.', 'Learned to mine by hitting the mountain until it gave up a little.'],
+  artisan: ['Made their first tool. It broke the first time they used it. Made a second one.', 'Learned that a chisel works better when you hit the other end.'],
   builder: ['Figured out that walls work better when they are standing up.', 'Built their first wall. It mostly stayed up.'],
   warrior: ['Learned to fight by getting hit a lot.', 'Discovered that shields are for blocking, not for sitting on.'],
   scholar: ['Realized that marks on bark can hold an idea. Mind blown.', 'Learned to count past ten without using toes.'],
@@ -343,7 +344,7 @@ const prefOf = (p, job) => (p.pref && p.pref[job]) || 0;
 // yearly progress from doing the work; a dedicated villager earns a trait in roughly 15-25 years (less with a mentor)
 const TRAIT_GROWTH = {
   farmer: [['greenthumb', 0.05]], gatherer: [['greenthumb', 0.035], ['swift', 0.02]], hunter: [['tracker', 0.055], ['keen', 0.03]], fisher: [['tracker', 0.045]],
-  woodcutter: [['strong', 0.04], ['crafter', 0.03]], miner: [['strong', 0.04], ['tough', 0.03]], builder: [['crafter', 0.055]], warrior: [['strong', 0.03], ['commanding', 0.015]],
+  woodcutter: [['strong', 0.04], ['crafter', 0.03]], miner: [['strong', 0.04], ['tough', 0.03]], builder: [['crafter', 0.055]], artisan: [['crafter', 0.07]], warrior: [['strong', 0.03], ['commanding', 0.015]],
   scholar: [['learned', 0.055], ['bright', 0.015]], priest: [['healer', 0.04], ['pious', 0.04]], merchant: [['silver', 0.05]], elder: [['wise', 0.07]], leader: [['commanding', 0.07], ['silver', 0.035]]
 };
 const TEACHABLE = new Set(['greenthumb', 'tracker', 'crafter', 'healer', 'learned', 'silver', 'keen', 'brave', 'wise', 'pious', 'veteran', 'swift', 'strong', 'commanding', 'kind', 'just', 'tough']);
@@ -387,7 +388,7 @@ function traitJobMult(p) {
   switch (p.job) {
     case 'farmer': case 'gatherer': return t.includes('greenthumb') ? 1.35 : 1;
     case 'hunter': case 'fisher': return t.includes('tracker') ? 1.35 : 1;
-    case 'woodcutter': case 'miner': case 'builder': return (t.includes('crafter') ? 1.35 : 1) * (t.includes('strong') ? 1.1 : 1);
+    case 'woodcutter': case 'miner': case 'builder': case 'artisan': return (t.includes('crafter') ? 1.35 : 1) * (t.includes('strong') ? 1.1 : 1);
     case 'scholar': return (t.includes('learned') ? 1.4 : 1);
     case 'merchant': return t.includes('silver') ? 1.5 : 1;
     case 'priest': return t.includes('pious') ? 1.3 : 1;
@@ -542,7 +543,8 @@ function communityYear(s, k) {
   if (s.pop < 6 || law('cooperation', true) === false) return;
   const adults = s.people.filter(p => isAdult(p) && !p.grp && p.pers);
   if (adults.length < 4) return;
-  const lead = adults.slice().sort((a, b) => respectOf(b) - respectOf(a))[0];
+  let lead = null, best = -1;
+  for (const p of adults) { const r = respectOf(p); if (r > best) { best = r; lead = p; } }
   const crew = shuffle(adults.filter(p => p !== lead)).slice(0, Math.min(8, Math.max(3, adults.length >> 2)));
   const names = crew.slice(0, 3).map(p => who(p)).join(', ');
   if (s.hungry || s.foodS < s.pop * 0.3) {
@@ -587,7 +589,7 @@ function socialYear(s, k) {
     for (let t = 0; t < tries; t++) {
       if (ppl.length < 2) return;
       const a = ppl.length <= 70 ? ppl[t] : any();
-      if (!a || !a.pers || a.grp || a.dead || (a.job === 'child' && chance(0.6))) continue;
+      if (!a || !a.pers || a.grp || a.jailT || a.dead || (a.job === 'child' && chance(0.6))) continue;
       let b = null;
       // partners share a home and most evenings
       if (a.lover && chance(0.25)) { const l = G.uMap.get(a.lover); if (l && l.sid === s.id && !l.grp) b = l; }
@@ -598,7 +600,7 @@ function socialYear(s, k) {
       }
       if (!b && chance(0.35)) { const same = any(); if (same && same.job === a.job) b = same; }
       if (!b) b = any();
-      if (!b || b === a || b.grp || !b.pers) continue;
+      if (!b || b === a || b.grp || b.jailT || !b.pers) continue;
       if (a.job === 'child' !== (b.job === 'child') && chance(0.7)) continue;
       interact(a, b, s);
     }

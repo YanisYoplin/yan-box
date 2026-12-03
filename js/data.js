@@ -234,6 +234,8 @@ const GOVS = [
   { n: 'Imperium', fmt: 'Star Imperium of {n}', r: ['Sovereign', 'Sovereign'], mon: 1, research: 1.25, army: 1.35, war: 1.4 },
   { n: 'Hive', fmt: 'The {n} Hive', r: ['Queen-Mind', 'Queen-Mind'], research: 1.45, happy: 0.05, army: 1.2 },
   { n: 'Stellar Concord', fmt: '{n} Stellar Concord', r: ['Speaker', 'Speaker'], elect: 1, research: 1.5, happy: 0.12, war: 0.4 },
+  // founded by exiles and runaways in the wilds
+  { n: 'Outlaw Band', fmt: 'The {n} Outlaws', r: ['Bandit King', 'Bandit Queen'], mon: 1, army: 1.1, war: 1.4, happy: -0.04 },
 ];
 const GOV = {}; GOVS.forEach((g, i) => GOV[g.n] = i);
 
@@ -405,7 +407,7 @@ const PTRAITS = {
   kind: { n: 'Kind-hearted', d: 'Always helps a neighbor in need; well liked', earned: 1 },
   commanding: { n: 'Commanding', d: 'Natural leader; warriors rally to them', earned: 1 },
 };
-const JOBS = { child: 'Child', elder: 'Elder', gatherer: 'Gatherer', farmer: 'Farmer', hunter: 'Hunter', fisher: 'Fisher', woodcutter: 'Woodcutter', miner: 'Miner', builder: 'Builder', warrior: 'Warrior', scholar: 'Scholar', priest: 'Priest', merchant: 'Merchant', leader: 'Ruler', settler: 'Settler', nomad: 'Wanderer' };
+const JOBS = { child: 'Child', elder: 'Elder', gatherer: 'Gatherer', farmer: 'Farmer', hunter: 'Hunter', fisher: 'Fisher', woodcutter: 'Woodcutter', artisan: 'Artisan', miner: 'Miner', builder: 'Builder', warrior: 'Warrior', scholar: 'Scholar', priest: 'Priest', merchant: 'Merchant', leader: 'Ruler', settler: 'Settler', nomad: 'Wanderer' };
 const GEAR = [
   [['Club', 'Flint Spear'], ['Hide Wrap']],
   [['Stone Axe', 'Sling'], ['Woven Vest']],

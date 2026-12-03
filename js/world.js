@@ -19,7 +19,8 @@ function defaultLaws() {
     gold: true, wealthGap: 1, books: true, inventions: true, setbacks: true, expeditions: true,
     // people & society
     birthRate: 1, lifespan: 1, romance: true, anyLove: true, infidelity: true, infidelityRate: 1, arranged: true, socialPace: 1,
-    crime: true, justice: 'normal', violence: 1, cooperation: true, migrants: true, strangers: true, breakdowns: true, mayors: true,
+    finite: true, crafts: true, richness: 1, underground: true, gates: true,
+    crime: true, crimeRate: 1, prisons: true, outlaws: true, justice: 'normal', violence: 1, cooperation: true, migrants: true, strangers: true, breakdowns: true, mayors: true,
     // growth & learning
     names: 'mixed',
     learning: true, teaching: true, teachPace: 1, traitPace: 1, inherit: 1, skillPace: 1, artifacts: 1
@@ -64,7 +65,9 @@ function buildable(i) { const t = G.tile[i]; return !isWaterT(t) && t !== T.PEAK
 function navigable(i) { return G.tile[i] <= 2; }
 
 /* ---------- biome derivation ---------- */
-function deriveTile(i) {
+// forest that has been cut down stays open land until it regrows (economy.js)
+function deriveTile(i) { const t = deriveTileBase(i); return G.cut && G.cut[i] && BIOMES[t].tree ? clearedTile(t) : t; }
+function deriveTileBase(i) {
   const h = G.hgt[i], sea = G.sea;
   const t0 = G.temp[i] + G.tOff + G.tShiftApplied;
   if (h < sea) {

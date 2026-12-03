@@ -111,13 +111,13 @@ const LIFE_EVENTS = [
     } },
   { w: p => p.foes && p.foes.some(id => G.uMap.get(id) && G.uMap.get(id).sid === p.sid) && p.pers.temper > 0.75 && law('crime', true) ? 0.25 : 0, run(p, s, k) {
       const f = p.foes.map(id => G.uMap.get(id)).find(x => x && x.sid === p.sid); if (!f) return;
-      if (chance(0.4)) { story(p, '🩸', `Waited in the dark for ${who(f)} and took their revenge.`); recordKill(p, f, 'for vengeance'); killPerson(f, `murdered by ${who(p)} for revenge`, p); judge(p, 'murder', s, k); annal(k, 'crime', `${whoF(p)} murdered ${who(f)} in revenge.`); }
+      if (chance(0.4)) { story(p, '🩸', `Waited in the dark for ${who(f)} and took their revenge.`); recordKill(p, f, 'for vengeance'); killPerson(f, `murdered by ${who(p)} for revenge`, p); if (chance(catchChance(p, s, k) + 0.15)) judge(p, 'murder', s, k); else unsolvedCrime(p, 'murder', s, k, f); annal(k, 'crime', `${whoF(p)} murdered ${who(f)} in revenge.`); }
       else { story(p, '🗡️', `Crept up on ${who(f)} to take revenge, and could not do it. Went home and wept.`); growTrait(p, 'peaceful', 0.2, 'after choosing mercy'); p.foes = p.foes.filter(x => x !== f.id); }
     } },
   { w: p => p.rival && G.uMap.get(p.rival) && G.uMap.get(p.rival).sid === p.sid && traitHas(p, 'greedy', 'cruel') && law('crime', true) ? 0.3 : 0, run(p, s, k) {
       const r = G.uMap.get(p.rival); if (!r) return;
       story(p, '🫳', `Framed ${who(r)} for a theft they did not commit.`);
-      if (chance(0.5)) { story(r, '⚖️', `Was accused of theft. They had been framed by ${who(p)}.`); judge(r, 'theft', s, k); }
+      if (chance(0.5)) { story(r, '⚖️', `Was accused of theft. They had been framed by ${who(p)}.`); const v = judge(r, 'theft', s, k, { innocent: true }); if (v !== 'acquitted' && v !== 'pardoned') { if (!s.cases) s.cases = []; s.cases.push({ y: year(), crime: 'theft', culprit: p.id, victim: 0, framed: r.id }); } }
       else { story(p, '🚨', `The frame-up fell apart, and everyone found out.`); judge(p, 'fraud', s, k); esteem(p, -15); }
     } },
   // ---------- hope ----------
