@@ -1045,7 +1045,7 @@ const LAW_DEFS = [
       { k: 'aging', n: 'Mortal rulers', d: 'Rulers grow old and die.', type: 'bool' },
       { k: 'nukes', n: 'Atomic weapons', d: 'Atomic Age realms may use them in war.', type: 'bool' },
       { k: 'machines', n: 'Machine uprisings', d: 'Artificial minds may rebel against their makers.', type: 'bool' },
-      { k: 'ascension', n: 'Ascension', d: 'Realms that learn everything may leave the world.', type: 'bool' },
+      { k: 'ascension', n: 'Ascension', d: 'Realms that learn everything leave the world 25 years later. Off: they stay, and the world plays on.', type: 'bool' },
       { k: 'techSpeed', n: 'Pace of discovery', d: 'How fast realms climb through the ages.', type: 'range', min: 0.25, max: 5, step: 0.25, fmt: v => v.toFixed(2) + '×' },
     ]
   },

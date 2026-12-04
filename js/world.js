@@ -11,7 +11,7 @@ function defaultLaws() {
   return {
     aging: true, diplomacy: true, wars: true, rebellion: true, expansion: true,
     evolution: true, evoSpeed: 1, techSpeed: 1, disasters: 0.5, monsters: true, popCap: 3000,
-    plagues: true, nukes: true, ascension: true, omens: true, machines: true,
+    plagues: true, nukes: true, ascension: false, omens: true, machines: true,
     dayNight: 'auto', clouds: true, weather: true,
     // realms & politics
     civilWar: true, plots: true, treachery: true, secession: true, colonies: true, alliances: true, elections: true, borderWars: true,
