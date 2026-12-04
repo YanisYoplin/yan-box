@@ -272,8 +272,6 @@ function inspKingdom(k) {
     rows.push(`<div class="trow"><span class="en">${ERAS[e].s}</span><span class="tl">${ERAS[e].techs.map((t, j) => { const ti = ERA_START[e] + j; return `<span class="tc${ti < k.tech ? ' on' : ti === k.tech ? ' next' : ''}">${esc(t)}</span>`; }).join('')}</span></div>`);
   }
   const wars = [...k.wars.keys()].map(id => G.kMap.get(id)).filter(Boolean);
-  const allies = [...k.allies].map(id => G.kMap.get(id)).filter(Boolean);
-  const trade = [...k.trade].map(id => G.kMap.get(id)).filter(Boolean);
   const alive = k.alive;
   const plotsN = G.plots.filter(p => p.kid === k.id && p.status === 'brewing').length;
   const saga = realmSaga(k);
@@ -287,6 +285,10 @@ function inspKingdom(k) {
     ${k.ascT >= 0 && alive ? `<span class="chip gold">Ascends in ${k.ascT} yrs</span>` : ''}
     ${alive && k.warheads ? `<span class="chip bad" title="Atomic weapons built and ready">☢️ ${k.warheads} warhead${k.warheads > 1 ? 's' : ''}</span>` : ''}
     ${alive && k.weary > 0.35 ? `<span class="chip bad" title="Years of war, and soldiers it could not feed or pay, have worn the realm down">War-weary</span>` : ''}
+    ${alive && law('reputation', true) ? `<span class="chip" title="${esc(CREEDS[k.creed].d)}">${esc(CREEDS[k.creed].n)}</span>` : ''}
+    ${alive && law('reputation', true) && k.infamy >= 20 ? `<span class="chip dim" title="How the world sees its aggression: attacking weaker realms, breaking its word, atomic weapons. It fades with the years.">${repName(k)}</span>` : ''}
+    ${alive && G.kMap.get(k.liege) ? `<span class="chip dim" title="Pays a share of its gold (or food) every year, and is defended by its liege">Pays tribute to ${esc(G.kMap.get(k.liege).base)}</span>` : ''}
+    ${alive && k.embargo ? `<span class="chip dim" title="The United Trade Federation will not trade with it until its reputation recovers">Embargoed</span>` : ''}
     ${alive && plotsN ? `<button class="chip bad btn" data-act="history">🕯️ ${plotsN} plot${plotsN > 1 ? 's' : ''} brewing</button>` : ''}
   </div>
   <div class="sec saga"><h3>The story so far</h3>${sagaHTML(saga, k)}</div>
@@ -313,13 +315,27 @@ function inspKingdom(k) {
     ${r ? `<span class="chip"><span class="sw" style="background:${r.css}"></span>${esc(r.name)}</span>` : '<span class="chip dim">No state faith</span>'}
     ${k.wonders.map(e => `<span class="chip gold">${esc(ERAS[e].wonder)}</span>`).join('')}
   </div></div>
-  ${alive ? `<div class="sec"><h3>Relations</h3>
-    ${wars.length ? `<div class="label" style="margin-bottom:4px">At war with</div><div class="rel-list">${wars.map(kChip).join('')}</div>` : '<p class="note" style="margin:0 0 6px">At peace.</p>'}
-    ${allies.length ? `<div class="label" style="margin:8px 0 4px">Allies</div><div class="rel-list">${allies.map(kChip).join('')}</div>` : ''}
-    ${trade.length ? `<div class="label" style="margin:8px 0 4px">Trading partners</div><div class="rel-list">${trade.map(kChip).join('')}</div>` : ''}
-  </div>` : ''}
+  ${alive ? realmRelationsHTML(k, wars) : ''}
   <div class="sec"><h3>Record</h3><p class="note" style="margin:0">Cities captured ${k.stats.captured} · cities lost ${k.stats.lost}</p></div>
   <div class="actions">${trackBtn()}<button class="act" data-act="history">📜 Full history</button>${cap ? `<button class="act" data-act="goto" data-x="${cap.x}" data-y="${cap.y}">Go to capital</button>` : ''}</div>`;
+}
+// every realm this one knows: what it thinks of each, the treaties between them, and why
+const TIE = { war: ['At war', 'bad'], sworn: ['Sworn allies', 'good'], ally: ['Allies', 'good'], pact: ['Pact of peace', 'good'], trade: ['Trade', ''], tributary: ['Pays us tribute', 'dim'], liege: ['We pay it tribute', 'dim'], feared: ['Feared', 'dim'] };
+function realmRelationsHTML(k, wars) {
+  const rows = relationsOf(k);
+  const vassals = G.kingdoms.filter(o => o.liege === k.id);
+  if (!rows.length) return `<div class="sec"><h3>Relations</h3><p class="note" style="margin:0">${wars.length ? '' : 'At peace. '}It knows of no other realm yet.</p></div>`;
+  const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+  return `<div class="sec"><h3>Relations · ${rows.length} known</h3>
+    <p class="note" style="margin:0 0 6px">${wars.length ? `At war with ${wars.length} realm${wars.length > 1 ? 's' : ''}.` : 'At peace.'}${vassals.length ? ` ${vassals.length} realm${vassals.length > 1 ? 's pay' : ' pays'} it tribute.` : ''}</p>
+    ${rows.slice(0, 12).map(r => `<div class="relrow">
+      <div class="relhead">${kChip(r.k)}<span class="op mono" title="What ${esc(k.base)} thinks of ${esc(r.k.base)}, from −100 to +100">${sign(r.op)}</span>
+        <span class="opbar" aria-hidden="true"><i style="left:${r.op >= 0 ? 50 : 50 + r.op / 2}%;width:${Math.abs(r.op) / 2}%"></i></span></div>
+      ${r.ties.length ? `<div class="rel-list">${r.ties.map(t => `<span class="chip ${TIE[t][1]}">${TIE[t][0]}</span>`).join('')}</div>` : ''}
+      ${r.parts.length ? `<div class="note relwhy">${r.parts.slice(0, 4).map(([n, v]) => `${esc(n)} ${sign(v)}`).join(' · ')}</div>` : ''}
+    </div>`).join('')}
+    ${rows.length > 12 ? `<p class="note" style="margin:4px 0 0">And ${rows.length - 12} more.</p>` : ''}
+  </div>`;
 }
 function residentsHTML(s, k) {
   const jobs = {};
@@ -566,8 +582,10 @@ function inspUnitLegacy(u) {
       body = `<div class="i-sub">${k ? kChip(k) : '<span class="chip dim">Free people</span>'}</div><div class="kv"><div><span class="label">People</span><b>${fmtNum(u.n)}</b></div><div><span class="label">Seeking</span><b>${u.mode === 'travel' ? 'A chosen site' : 'Good land'}</b></div></div><div class="sec"><h3>Bloodline</h3><div class="genes">${geneRows(u.genes)}</div></div>`;
       break;
     }
-    case 'ship': eyebrow = u.purpose === 'colony' ? 'Colony ship' : 'Merchant ship'; title = `${k ? esc(k.base) : ''} vessel`; body = `<div class="i-sub">${kChip(k)}</div>${u.cargo ? `<p class="note">Carrying ${fmtNum(u.cargo.n)} colonists to new shores.</p>` : '<p class="note">Carrying goods and ideas between realms.</p>'}`; break;
-    case 'caravan': eyebrow = 'Trade caravan'; title = `${k ? esc(k.base) : ''} caravan`; body = `<div class="i-sub">${kChip(k)}</div>`; break;
+    case 'ship': if (u.fed) { const to = G.kMap.get(u.to); eyebrow = 'Federation merchant ship'; title = 'United Trade Federation'; body = `<p class="note">${u.leg ? 'Sailing back beyond the edge of the world' : 'Coming to trade'}${to ? ' with ' : ''}</p>${to ? `<div class="i-sub">${kChip(to)}</div>` : ''}`; break; }
+      eyebrow = u.purpose === 'colony' ? 'Colony ship' : 'Merchant ship'; title = `${k ? esc(k.base) : ''} vessel`; body = `<div class="i-sub">${kChip(k)}</div>${u.cargo ? `<p class="note">Carrying ${fmtNum(u.cargo.n)} colonists to new shores.</p>` : '<p class="note">Carrying goods and ideas between realms.</p>'}`; break;
+    case 'caravan': if (u.fed) { const to = G.kMap.get(u.to); eyebrow = 'Federation caravan'; title = 'United Trade Federation'; body = `<p class="note">${u.leg ? 'Heading back beyond the edge of the world' : 'Coming to trade'}${to ? ' with ' : ''}</p>${to ? `<div class="i-sub">${kChip(to)}</div>` : ''}`; break; }
+      eyebrow = 'Trade caravan'; title = `${k ? esc(k.base) : ''} caravan`; body = `<div class="i-sub">${kChip(k)}</div>`; break;
     case 'plane': eyebrow = u.bomber ? 'Bomber' : 'Airliner'; title = `${k ? esc(k.base) : ''} aircraft`; body = `<div class="i-sub">${kChip(k)}</div>`; break;
     case 'animal': { const F = ANIMALS[u.line].forms[u.form]; eyebrow = 'Wildlife'; title = F.n; body = `<div class="kv"><div><span class="label">Age</span><b>${Math.floor(u.age / 12)} yrs</b></div><div><span class="label">Form</span><b>${u.form + 1} of 3</b></div></div><p class="note">${u.line === 0 ? 'Herds grow where grass is plentiful and people are few.' : 'Hunts grazers. The hungriest grow bold enough to stalk people.'}</p>`; break; }
     case 'monster': eyebrow = MONSTERS[u.type].n; title = esc(u.name); body = `<span class="label">Vitality</span><div class="bar" style="margin:4px 0 10px"><i style="width:${clamp(u.hp / u.hpMax, 0, 1) * 100}%;background:var(--war)"></i></div><p class="note">${{ dragon: 'Burns what it cannot carry. Only strong cities and later-age armies can bring it down.', kraken: 'Hunts ships and harbors from the deep.', wyrm: 'Swallows travelers whole and undermines buildings.', ufo: 'Abducts people and studies their cities with burning light.', titan: 'Walks through cities as if they were tall grass.' }[u.type]}</p>`; break;
@@ -743,6 +761,7 @@ function renderPanel(first) {
     case 'news': $('#sheetTitle').textContent = 'The World Herald'; tools.innerHTML = newsTools(); body.innerHTML = renderNews(); break;
     case 'family': $('#sheetTitle').textContent = 'Ancestry'; tools.innerHTML = ''; body.innerHTML = renderFamily(); break;
     case 'atlas': $('#sheetTitle').textContent = 'Atlas of Worlds'; tools.innerHTML = ''; body.innerHTML = renderAtlas(); break;
+    case 'market': $('#sheetTitle').textContent = 'The trade board'; tools.innerHTML = ''; body.innerHTML = renderTradeBoard(); break;
     case 'laws': if (!first) return; $('#sheetTitle').textContent = 'World Rules'; tools.innerHTML = ''; body.innerHTML = renderLaws(); bindLaws(); break;
   }
   if (!first) body.scrollTop = st;
@@ -1032,6 +1051,8 @@ const LAW_DEFS = [
       { k: 'wars', n: 'War', d: 'Realms may declare war on each other.', type: 'bool' },
       { k: 'diplomacy', n: 'Diplomacy', d: 'Opinions, trade and treaties between realms.', type: 'bool' },
       { k: 'alliances', n: 'Alliances', d: 'Realms may swear to defend each other.', type: 'bool' },
+      { k: 'reputation', n: 'Reputation and creeds', d: 'Each realm has its own idea of peace. Attacking the weak, breaking pacts and atomic weapons make a realm feared; feared realms are shunned, and their neighbours band together against them. Realms sign pacts of peace.', type: 'bool' },
+      { k: 'tribute', n: 'Tribute', d: 'A strong realm may demand tribute from a weak one instead of attacking it. The tributary pays every year and is defended by its liege.', type: 'bool' },
       { k: 'rebellion', n: 'Villages can break away', d: 'Unhappy towns may rise up and become realms of their own.', type: 'bool' },
       { k: 'civilWar', n: 'Succession wars', d: 'A disputed throne can tear a large realm in two.', type: 'bool' },
       { k: 'plots', n: 'Coups & assassinations', d: 'Conspiracies against rulers that unfold over years.', type: 'bool' },
@@ -1089,6 +1110,7 @@ const LAW_DEFS = [
       { k: 'finite', n: 'Finite resources', d: 'Forests can be cut down and mines run dry. Off: the land never runs out.', type: 'bool' },
       { k: 'richness', n: 'Mineral wealth', d: 'How much copper, iron, coal, gold, silver and gems lie in the hills. Applies to new worlds.', type: 'range', min: 0.25, max: 3, step: 0.25, fmt: v => v.toFixed(2) + '×' },
       { k: 'crafts', n: 'Crafts', d: 'Artisans turn timber, stone and metal into tools, arms and jewelry.', type: 'bool' },
+      { k: 'federation', n: 'Trade Federation', d: 'Merchants from beyond the edge of the world buy and sell goods for gold, post what everyone wants on a trade board, hire out sellswords, and refuse to deal with aggressors.', type: 'bool' },
       { k: 'underground', n: 'Delving', d: 'Miners tunnel into the rock below, following seams, breaking into caverns and carving halls.', type: 'bool' },
       { k: 'expeditions', n: 'Expeditions', d: 'Hunters, woodcutters and miners travel beyond the borders for resources.', type: 'bool' },
       { k: 'setbacks', n: 'Disasters cost knowledge', d: 'Fires, floods and plagues can erase what a town had learned.', type: 'bool' },
@@ -1271,6 +1293,7 @@ function bindInput() {
     else if (k === ']') setBrush(R.brush + 1);
     else if (k === 'u' || k === 'U') toggleLayer();
     else if (k === 'o' || k === 'O') openPanel('atlas');
+    else if (k === 'b' || k === 'B') UI.modal === 'market' ? closePanel() : openPanel('market');
     else if (k === 'm' || k === 'M') { const sel = $('#mapmode'); sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length; setMapMode(sel.value); }
     else if (k === 'c' || k === 'C') UI.modal === 'chronicle' ? closePanel() : openPanel('chronicle');
     else if (k === 'h' || k === 'H') UI.modal === 'almanac' ? closePanel() : openPanel('almanac');

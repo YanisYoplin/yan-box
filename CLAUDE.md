@@ -28,7 +28,7 @@ For interface and rendering changes, load the page and watch the devtools consol
 
 ### Script loading and global scope
 - `js/*.js` are classic `<script>` tags, not ES modules. They load in the order listed at the bottom of `index.html`:
-  - util → data → names → lore → world → civ → agents → lives → minds → society → stories → justice → economy → under → worlds → fx → powers → sim: the simulation
+  - util → data → names → lore → world → civ → agents → lives → minds → society → stories → justice → economy → diplomacy → federation → under → worlds → fx → powers → sim: the simulation
   - render → ui → ui2 → main: drawing and interface
 - All top-level declarations share one global scope. Top-level code can only use names from earlier files, but function bodies can call anything.
 - **A new file must be added to `index.html`. If it is simulation code, also add it to `SIM_FILES` in `tools/sim-check.js`.**
@@ -93,19 +93,28 @@ After changing terrain or ownership, set flags rather than recomputing directly:
   - artisans' crafts (`craft`). Tools and arms carry a material grade (`GRADES`; a town's `toolQ` and `armsQ`). The tool grade decides which levels of rock miners can cut, and the arms grade decides the highest age of weapons the armory can make (`GRADE_ERA`)
   - warriors are armed from the armory (`armFromStock`, `armWarriors`), not for free; god powers and the inspector's arm button still give gear directly
   - the cost of war: soldiers' food and pay, and war weariness (`warUpkeep`, `k.weary`). Atomic warheads are built from uranium, iron and coal at factory towns (`buildArsenal`, `k.warheads`), and each launch uses one
-  - cargo on caravans (`loadCargo`, `unloadCargo`) and in-realm hauls (`spawnHaul`)
+  - cargo on caravans (`loadCargo`, `unloadCargo`) and in-realm hauls (`spawnHaul`). Between realms, a buyer with money pays the market price (`mktPrice`) and gets only what it can pay for; before money, realms barter
   - what realms lack and have to spare (`realmLedger`, `tradeGain`), which `diplomacy` uses to open trade and to hold back from war
+  - `target` is `baseTarget` plus what a market town keeps to sell when the Federation's board asks for it (`fedWantExtra`)
+- `diplomacy.js`: `diplomacy()` itself, run once a year.
+  - Opinion: `relTarget(a, b, gain, parts)` is the opinion one realm drifts towards; with `parts` it also lists the reasons, for the relations view (`relationsOf`).
+  - Creeds: each realm's idea of peace (`CREEDS`, `creedOf`, `k.creed`) sets how readily it goes to war, attacks the weak, condemns aggressors, demands tribute and makes peace.
+  - Reputation: `k.infamy` (0-100) comes from attacking much weaker realms (`judgeWar`, called from `declareWar`), breaking pacts, betraying allies, conquest and atomic weapons (`addInfamy`). It fades every year.
+  - War needs a cause (`casusBelli`). `k.pw` is the realm's strength this year (`kPower`), and `k.threats` the realms it fears (`findThreats`). Realms that fear the same realm ally more readily (`sharedThreat`).
+  - Treaties: pacts of peace (`k.pacts`, id → year it runs out), alliances (`k.allies`) and sworn alliances that join each other's wars (`k.allyFull`). Tribute: `k.liege` is the realm it pays (`demandTribute`, `tributeYear`).
+  - `warCascade(a, b)` draws in allies, lieges, sworn allies and coalitions against feared realms. Outlaw bands raid (`outlawRaids`, `k.foe`) rather than declaring war at once.
+- `federation.js`: the United Trade Federation (`G.fed`, created once a realm uses money). Each year `fedYear` sets market prices, posts what distant lands want (`wants`) and what realms ask for (`asks`), embargoes feared realms (`k.embargo`) and sends caravans and ships in from the map's edge (`spawnFedCaravan`, units with `u.fed`). They trade on arrival (`fedArrive`, `fedTrade`) and go back out. `hireSellswords` turns a warring realm's treasury into soldiers.
 - `under.js`: the levels of rock (`UG_LEVELS`: underground, deep rock, abyss). Each deeper level needs a discovery and better picks (`canCut`), is reached by a shaft from the level above (`sinkShaft`), and holds richer seams; uranium and orichalcum lie only below the first. A town's digging on each level is in `s.ugLv[l]` (`newDig`). Miners' deep shifts are `descend`, `underWork` and `ascend`; people below have `u.z === -1 - level`, so test `u.z < 0` for "below ground". Also caverns and what wakes in them, and delvings (`UGB`). The renderer shows level `R.ugLv`, and the U key steps down through the levels.
 - `worlds.js`: the atlas, background running (`inBackground`, `backgroundWorlds`), gates (`openGate`, `gatesYear`), crossing (`crossGate`) and arrivals (`receiveTravelers`, called from `gatesYear`).
 - `sim.js`: `simTick` and the pre-play history driver.
 - `render.js`: the map, `drawDeposits`, `drawGates`, and the underground view (`drawUnderground`, `renderUnderImage`).
-- `ui.js`: inspector, Chronicle, Almanac charts, world rules. `ui2.js`: Herald, ancestry, the history panel, the Atlas panel.
+- `ui.js`: inspector (including the realm relations view, `realmRelationsHTML`), Chronicle, Almanac charts, world rules. `ui2.js`: Herald, ancestry, the history panel, the Atlas panel, the trade board (`renderTradeBoard`, key B).
 
 ### Conventions
 - **World rules:** add a default to `defaultLaws()` (`world.js`) and an entry to `LAW_DEFS` (`ui.js`). Read rules with `law('key', fallback)`.
 - **God powers:** add an entry to `POWERS` and a case in `applyPower` (`powers.js`).
 - **Jobs:** a new job touches `JOBS`, `JOB_LINE`, `assignJobs` (want, order, `TRAIT_FIT`), `FIRST_JOB`, `TRAIT_GROWTH`, `traitJobMult`, `WORK_BLD`, `JOB_CLOTH`/`JOB_PROP` and `produce`.
-- **Events:** `logEvent(cat, html, x, y, toast)`, where `cat` is a key of `EVENT_CATS`. Escape dynamic text with `esc()`, and use `sName`/`kSpan` for names. Keep frequent events quiet: log only a fraction of them, or they flood the Chronicle.
+- **Events:** `logEvent(cat, html, x, y, toast)`, where `cat` is a key of `EVENT_CATS`. Federation news uses `'trade'`. Escape dynamic text with `esc()`, and use `sName`/`kSpan` for names. Keep frequent events quiet: log only a fraction of them, or they flood the Chronicle.
 - **Life stories:** `story(p, icon, text)`. Write names with `who(p)`/`whoF(p)`, which produce `@[id:name]` link tokens. `once(p, id)` marks a once-in-a-life event.
 - **Randomness:** use the `util.js` helpers. The browser game uses `Math.random`, so runs there are not reproducible; the checker seeds it.
 - **Interface style:**

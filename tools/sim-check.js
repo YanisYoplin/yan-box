@@ -17,7 +17,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
-const SIM_FILES = ['util', 'data', 'names', 'lore', 'world', 'civ', 'agents', 'lives', 'minds', 'society', 'stories', 'justice', 'economy', 'under', 'fx', 'powers', 'worlds', 'sim'];
+const SIM_FILES = ['util', 'data', 'names', 'lore', 'world', 'civ', 'agents', 'lives', 'minds', 'society', 'stories', 'justice', 'economy', 'diplomacy', 'federation', 'under', 'fx', 'powers', 'worlds', 'sim'];
 
 const stubEl = () => new Proxy(function () {}, {
   get: (t, k) => k === Symbol.toPrimitive ? () => '' : k === 'style' || k === 'dataset' || k === 'classList' ? stubEl() : stubEl(),
@@ -76,7 +76,7 @@ function main() {
     const eras = ks.map(k => k.era).sort((a, b) => b - a).slice(0, 5).join(',');
     const kinds = {}; for (const u of G.units) kinds[u.kind] = (kinds[u.kind] || 0) + 1;
     const extra = '  units ' + Object.entries(kinds).map(([k, n]) => k + ':' + n).join(' ')
-      + (typeof simCheckJustice === 'function' ? simCheckJustice() : '') + (typeof simCheckEconomy === 'function' ? simCheckEconomy() : '') + (typeof simCheckUnder === 'function' ? simCheckUnder() : '');
+      + (typeof simCheckJustice === 'function' ? simCheckJustice() : '') + (typeof simCheckEconomy === 'function' ? simCheckEconomy() : '') + (typeof simCheckDiplomacy === 'function' ? simCheckDiplomacy() : '') + (typeof simCheckUnder === 'function' ? simCheckUnder() : '');
     return 'y' + String(year()).padStart(5) + '  pop ' + String(pop).padStart(5) + '  towns ' + String(ss).padStart(3) + '  realms ' + String(ks.length).padStart(3)
       + '  topEra ' + String(top).padStart(2) + ' ' + ERAS[top].s.padEnd(11) + ' eras[' + eras + ']'
       + '  wood ' + Math.round(wood) + ' stone ' + Math.round(stone) + ' gold ' + Math.round(gold) + extra;

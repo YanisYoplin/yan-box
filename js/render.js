@@ -1107,7 +1107,9 @@ function drawUnits(ctx, v, air) {
       case 'monster': drawMonster(ctx, u, X, Y, z); break;
       case 'caravan': {
         const k = G.kMap.get(u.kid);
-        if (tiny) { ctx.fillStyle = '#d8b878'; ctx.fillRect(X - 1, Y - 1, 2, 2); break; }
+        if (tiny) { ctx.fillStyle = u.fed ? FED_COL : '#d8b878'; ctx.fillRect(X - 1, Y - 1, 2, 2); break; }
+        // the Federation's convoys fly its pennant
+        if (u.fed) { ctx.fillStyle = '#3d3028'; ctx.fillRect(X + z * 0.12, Y - z * 0.62, z * 0.04, z * 0.5); ctx.fillStyle = FED_COL; ctx.fillRect(X + z * 0.16, Y - z * 0.62, z * 0.2, z * 0.12); }
         if ((k ? k.era : 0) >= 7) { ctx.fillStyle = k ? k.css : '#888'; ctx.fillRect(X - z * 0.25, Y - z * 0.14, z * 0.36, z * 0.22); ctx.fillStyle = '#ddd'; ctx.fillRect(X + z * 0.11, Y - z * 0.1, z * 0.12, z * 0.18); }
         else { ctx.fillStyle = '#8a6440'; ctx.fillRect(X - z * 0.2, Y - z * 0.14, z * 0.3, z * 0.18); ctx.fillStyle = '#efe7d4'; ctx.beginPath(); ctx.arc(X - z * 0.05, Y - z * 0.14, z * 0.15, Math.PI, 0); ctx.fill(); ctx.fillStyle = '#6b5440'; ctx.fillRect(X + z * 0.14, Y - z * 0.1, z * 0.16, z * 0.12); }
         break;
@@ -1390,7 +1392,7 @@ function drawCreature(ctx, u, X, Y, z, tiny) {
 function drawShip2(ctx, u, X, Y, z, tiny) {
   const k = G.kMap.get(u.kid);
   const era = u.era || 0;
-  const col = k ? k.css : '#999';
+  const col = u.fed ? FED_COL : k ? k.css : '#999';
   const g = u.gid ? G.groups.get(u.gid) : null;
   if (tiny) { ctx.fillStyle = g && g.purpose === 'invade' ? col : '#eee'; ctx.fillRect(X - 1.5, Y - 1, 3, 2); return; }
   const s = z * (g ? 0.75 : 0.6);
@@ -1472,7 +1474,9 @@ function drawUnitsLegacy(ctx, v, air) {
       case 'fleet': case 'ship': drawShip(ctx, u, X, Y, z, tiny); break;
       case 'caravan': {
         const k = G.kMap.get(u.kid);
-        if (tiny) { ctx.fillStyle = '#d8b878'; ctx.fillRect(X - 1, Y - 1, 2, 2); break; }
+        if (tiny) { ctx.fillStyle = u.fed ? FED_COL : '#d8b878'; ctx.fillRect(X - 1, Y - 1, 2, 2); break; }
+        // the Federation's convoys fly its pennant
+        if (u.fed) { ctx.fillStyle = '#3d3028'; ctx.fillRect(X + z * 0.12, Y - z * 0.62, z * 0.04, z * 0.5); ctx.fillStyle = FED_COL; ctx.fillRect(X + z * 0.16, Y - z * 0.62, z * 0.2, z * 0.12); }
         if ((k ? k.era : 0) >= 7) { ctx.fillStyle = k ? k.css : '#888'; ctx.fillRect(X - z * 0.25, Y - z * 0.14, z * 0.36, z * 0.22); ctx.fillStyle = '#ddd'; ctx.fillRect(X + z * 0.11, Y - z * 0.1, z * 0.12, z * 0.18); }
         else { ctx.fillStyle = '#8a6440'; ctx.fillRect(X - z * 0.2, Y - z * 0.14, z * 0.3, z * 0.18); ctx.fillStyle = '#efe7d4'; ctx.beginPath(); ctx.arc(X - z * 0.05, Y - z * 0.14, z * 0.15, Math.PI, 0); ctx.fill(); ctx.fillStyle = '#6b5440'; ctx.fillRect(X + z * 0.14, Y - z * 0.1, z * 0.16, z * 0.12); }
         break;
@@ -1569,7 +1573,7 @@ function drawArmy(ctx, u, X, Y, z, tiny) {
 function drawShip(ctx, u, X, Y, z, tiny) {
   const k = G.kMap.get(u.kid);
   const era = u.era || 0;
-  const col = k ? k.css : '#999';
+  const col = u.fed ? FED_COL : k ? k.css : '#999';
   if (tiny) { ctx.fillStyle = u.kind === 'fleet' ? col : '#eee'; ctx.fillRect(X - 1.5, Y - 1, 3, 2); return; }
   const s = z * (u.kind === 'fleet' ? 0.75 : 0.6);
   const ang = u.path && u.pi < u.path.length ? Math.sign((u.path[u.pi] % G.W + 0.5) - u.x) || 1 : 1;

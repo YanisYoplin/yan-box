@@ -163,7 +163,9 @@ function mineSpot(s, k) {
 
 /* ---------- what a town wants on hand ---------- */
 function warriorsOf(s) { let n = 0; for (const p of s.people) if (p.job === 'warrior') n++; return n; }
-function target(s, k, key) {
+// what a town wants on hand, plus what it keeps to sell when the Federation's board asks for it
+function target(s, k, key) { return G.fed ? baseTarget(s, k, key) + fedWantExtra(s, key) : baseTarget(s, k, key); }
+function baseTarget(s, k, key) {
   const p = s.pop;
   switch (key) {
     case 'wood': return 30 + p * 0.5;
@@ -370,14 +372,33 @@ function loadCargo(u, A, B) {
   addStock(A, best, -n);
   u.cargo = best; u.cargoN = n;
 }
+// Between realms, a buyer that uses money pays the market price, and gets only what it can pay for:
+// the rest goes back to the seller. Before money, realms barter: the buyer sends back something it has spare.
 function unloadCargo(u) {
   if (!u.cargo) return;
   const A = G.sMap.get(u.from), B = G.sMap.get(u.dest);
   if (!B || !B.ore) return;
-  addStock(B, u.cargo, u.cargoN);
-  const pay = Math.min(Math.max(0, B.gold), u.cargoN * PRICE[u.cargo]);
-  B.gold -= pay; if (A) A.gold += pay;
   const ka = G.kMap.get(u.kid), kb = G.kMap.get(B.kid);
+  if (u.home || !kb || !ka || ka === kb) {
+    addStock(B, u.cargo, u.cargoN);
+    const pay = Math.min(Math.max(0, B.gold), u.cargoN * PRICE[u.cargo]);
+    B.gold -= pay; if (A) A.gold += pay;
+  } else if (kb.currency) {
+    const price = mktPrice(u.cargo);
+    const n = Math.min(u.cargoN, Math.floor(Math.max(0, B.gold) / price));
+    if (n < u.cargoN && A) addStock(A, u.cargo, u.cargoN - n);
+    u.cargoN = n;
+    if (!n) return;
+    addStock(B, u.cargo, n);
+    B.gold -= n * price; if (A) A.gold += n * price;
+  } else {
+    addStock(B, u.cargo, u.cargoN);
+    if (A && A.ore) {
+      let best = null, bv = 0;
+      for (const key of TRADE_KEYS) { if (surplus(B, kb, key) < 2) continue; const v = need(A, ka, key) * PRICE[key]; if (v > bv) { bv = v; best = key; } }
+      if (best) { const q = Math.min(Math.floor(surplus(B, kb, best)), Math.ceil(u.cargoN * PRICE[u.cargo] / PRICE[best])); addStock(B, best, -q); addStock(A, best, q); }
+    }
+  }
   if (ka) { if (!ka.exports) ka.exports = {}; ka.exports[u.cargo] = (ka.exports[u.cargo] || 0) + u.cargoN; }
   if (kb) { if (!kb.imports) kb.imports = {}; kb.imports[u.cargo] = (kb.imports[u.cargo] || 0) + u.cargoN; }
   G.stats.traded = (G.stats.traded || 0) + u.cargoN * PRICE[u.cargo];
@@ -433,6 +454,7 @@ function economyYear(s, k) {
 function economyWorldYear() {
   forestYear();
   for (const k of G.kingdoms) shareWithinRealm(k);
+  fedYear();
 }
 
 // one line of economy numbers for tools/sim-check.js

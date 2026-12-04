@@ -654,6 +654,21 @@ table.rank td.n { font-family: var(--f-body); }
 #phLog li { display: grid; grid-template-columns: 58px 1fr; gap: 8px; color: var(--ink); }
 #phLog li .y { font-family: var(--f-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
 .ph-foot { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 11px; }
+
+/* relations and the trade board */
+.relrow { padding: 6px 0; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+.relrow:first-of-type { border-top: 0; }
+.relhead { display: flex; align-items: center; gap: 8px; }
+.relhead .op { min-width: 34px; text-align: right; font-size: 12.5px; }
+.opbar { position: relative; flex: 1; height: 5px; border-radius: 3px; background: var(--ink-1); border: 1px solid var(--line); }
+.opbar::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--line-hi); }
+.opbar i { position: absolute; top: 0; bottom: 0; background: var(--muted); border-radius: 2px; }
+.relwhy { margin: 0; font-size: 12px; }
+table.board { width: 100%; border-collapse: collapse; margin: 4px 0 10px; font-size: 13px; }
+table.board th { text-align: left; font-weight: 400; color: var(--muted); padding: 3px 6px; border-bottom: 1px solid var(--line); }
+table.board td { padding: 3px 6px; border-bottom: 1px solid var(--line); }
+ul.deals { margin: 4px 0 10px; padding-left: 18px; font-family: var(--f-display); }
+ul.deals li { margin: 3px 0; }
 </style>
 
 <div id="app">
@@ -695,6 +710,7 @@ table.rank td.n { font-family: var(--f-body); }
       <button class="nav" data-panel="news">News<span class="k">N</span></button>
       <button class="nav" data-panel="family">Ancestry<span class="k">Y</span></button>
       <button class="nav" data-panel="atlas">Atlas<span class="k">O</span></button>
+      <button class="nav" data-panel="market">Trade board<span class="k">B</span></button>
       <button class="nav navgold" data-panel="laws">World Rules<span class="k">K</span></button>
       <button class="nav" data-panel="new">New World</button>
     </div>
@@ -803,6 +819,8 @@ table.rank td.n { font-family: var(--f-body); }
 <script src="js/stories.js"></script>
 <script src="js/justice.js"></script>
 <script src="js/economy.js"></script>
+<script src="js/diplomacy.js"></script>
+<script src="js/federation.js"></script>
 <script src="js/under.js"></script>
 <script src="js/worlds.js"></script>
 <script src="js/fx.js"></script>

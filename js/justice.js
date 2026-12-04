@@ -311,7 +311,8 @@ function outlawYear() {
     for (const m of band.slice(0, 12)) { m.exile = false; m.outlaw = true; m.kid = k.id; story(m, '🏴', `Threw in their lot with the outlaws of ${who(s)}.`); }
     G.lastHideout = year();
     logEvent('crime', `Exiles and runaways founded an outlaw hideout, ${sName(s)}, and named themselves ${kSpan(k)}.`, s.x, s.y, true);
-    if (from && from.alive && law('wars', true)) declareWar(k, from, 'out of old grudges against the realm that cast them out');
+    // they hate the realm that cast them out, and raid its towns (outlawRaids) until they are strong enough for open war
+    if (from && from.alive) { k.foe = from.id; k.grudge.set(from.id, 40); k.rel.set(from.id, -80); }
     return;
   }
 }

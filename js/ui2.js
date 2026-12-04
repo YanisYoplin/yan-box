@@ -305,8 +305,9 @@ function tradeHTML(k) {
   // what the realm's towns are short of: what it trades for, and what it would go to war over
   const short = k.ledger ? Object.entries(k.ledger.need).filter(([, n]) => n > 0.5).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([key]) => GOOD_NAMES[key]).join(', ') : '';
   const struck = Object.entries(k.struck || {}).sort((a, b) => a[1] - b[1]).map(([key, y]) => `<span class="chip" title="First struck in Year ${y}">${DEPOSITS.find(D => D && D.k === key).n} · ${y}</span>`).join('');
-  if (!ex && !im && !struck && !short) return '';
-  return `${short ? `<div class="label" style="margin-top:6px">Short of</div><p class="note" style="margin:1px 0">${short}</p>` : ''}${ex ? `<div class="label" style="margin-top:6px">Exports</div><p class="note" style="margin:1px 0">${ex}</p>` : ''}${im ? `<div class="label" style="margin-top:6px">Imports</div><p class="note" style="margin:1px 0">${im}</p>` : ''}${struck ? `<div class="label" style="margin-top:6px">Metals mined</div><div class="rel-list">${struck}</div>` : ''}`;
+  const fed = G.fed && (k.fedSold >= 1 || k.fedBought >= 1) ? `Sold <b class="mono">${fmtNum(Math.round(k.fedSold))}</b> gold of goods, bought <b class="mono">${fmtNum(Math.round(k.fedBought))}</b>` : '';
+  if (!ex && !im && !struck && !short && !fed) return '';
+  return `${fed ? `<div class="label" style="margin-top:6px">With the Trade Federation</div><p class="note" style="margin:1px 0">${fed}${k.embargo ? ' · now embargoed' : ''}</p>` : ''}${short ? `<div class="label" style="margin-top:6px">Short of</div><p class="note" style="margin:1px 0">${short}</p>` : ''}${ex ? `<div class="label" style="margin-top:6px">Exports</div><p class="note" style="margin:1px 0">${ex}</p>` : ''}${im ? `<div class="label" style="margin-top:6px">Imports</div><p class="note" style="margin:1px 0">${im}</p>` : ''}${struck ? `<div class="label" style="margin-top:6px">Metals mined</div><div class="rel-list">${struck}</div>` : ''}`;
 }
 
 /* ---------- selecting many villagers ---------- */
@@ -471,4 +472,47 @@ function linkNewWorld() {
     const pg = o.G.pendingGate; o.G.pendingGate = null;
     withWorld(o, () => { const k = G.kMap.get(pg.kid); openGate(pg.x, pg.y, w.id, k ? kName(k) : 'a fallen realm'); });
   }
+}
+
+/* ---------- the trade board ---------- */
+// The United Trade Federation's board, which every realm can read: what distant lands want, what each
+// realm is asking for, market prices, who is embargoed, and the latest deals.
+function renderTradeBoard() {
+  const F = G.fed;
+  if (!law('federation', true)) return '<p class="note">The Trade Federation world rule is off, so no merchants come from beyond the edge of the world.</p>';
+  if (!F) return '<p class="note">No merchants have come yet. The United Trade Federation arrives once a realm starts using gold as money.</p>';
+  const good = key => esc(GOOD_NAMES[key] || key);
+  const gp = v => v >= 10 ? v.toFixed(0) : v.toFixed(1);
+  const wants = F.wants.filter(w => w.left >= 1);
+  const asks = F.asks.slice().sort((a, b) => b.need - a.need);
+  const emb = G.kingdoms.filter(k => k.alive && k.embargo);
+  const traders = G.kingdoms.filter(k => k.alive && k.fedSold + k.fedBought >= 1).sort((a, b) => (b.fedSold + b.fedBought) - (a.fedSold + a.fedBought)).slice(0, 8);
+  const priceRows = TRADE_KEYS.map(key => {
+    const p = F.price[key] || PRICE[key], r = p / PRICE[key];
+    return `<tr><td>${good(key)}</td><td class="mono">${gp(p)}</td><td class="note">${r > 1.25 ? 'scarce' : r < 0.8 ? 'plentiful' : ''}</td><td class="mono">${Math.floor(F.stock[key] || 0) || ''}</td></tr>`;
+  }).join('');
+  const dealLine = d => {
+    const k = G.kMap.get(d.kid), s = G.sMap.get(d.sid);
+    const list = a => a.map(([key, n]) => `${fmtNum(n)} ${good(key).toLowerCase()}`).join(', ');
+    return `<li>Year ${d.y} · ${k ? kChip(k) : 'a fallen realm'}${s ? ' at ' + esc(s.name) : ''}: ${d.sold.length ? `sold ${list(d.sold)} for <b class="mono">${fmtNum(d.earned)}</b> gold` : ''}${d.sold.length && d.bought.length ? '; ' : ''}${d.bought.length ? `bought ${list(d.bought)} for <b class="mono">${fmtNum(d.spent)}</b>` : ''}</li>`;
+  };
+  return `<p class="note">Merchants of the United Trade Federation have come from beyond the edge of the world since Year ${F.y}. Their caravans and ships come and go, buying what realms have spare and selling what they lack, all for gold. Every realm can read this board.</p>
+  <div class="kv">
+    <div><span class="label">Federation purse</span><b class="mono">${fmtNum(Math.round(F.purse))} gold</b></div>
+    <div><span class="label">Caravans on the road</span><b class="mono">${F.out}</b></div>
+    <div><span class="label">Visits</span><b class="mono">${fmtNum(F.tot.visits)}</b></div>
+    <div><span class="label">Paid to realms</span><b class="mono">${fmtNum(Math.round(F.tot.bought))}</b></div>
+    <div><span class="label">Taken from realms</span><b class="mono">${fmtNum(Math.round(F.tot.sold))}</b></div>
+  </div>
+  <h2 class="h">Wanted from beyond the edge of the world</h2>
+  ${wants.length ? `<table class="board"><tr><th>Good</th><th>Still wanted</th><th>Paying</th><th>Until</th></tr>${wants.map(w => `<tr><td>${good(w.key)}</td><td class="mono">${fmtNum(Math.floor(w.left))} of ${fmtNum(w.n)}</td><td class="mono">${gp(w.price)} each</td><td class="mono">Year ${w.until}</td></tr>`).join('')}</table>` : '<p class="note">Nothing at the moment.</p>'}
+  <h2 class="h">Realms are asking for</h2>
+  ${asks.length ? `<table class="board"><tr><th>Realm</th><th>Good</th><th>Short by</th></tr>${asks.slice(0, 16).map(a => { const k = G.kMap.get(a.kid); return `<tr><td>${kChip(k)}</td><td>${good(a.key)}</td><td class="mono">${fmtNum(a.n)}</td></tr>`; }).join('')}</table>` : '<p class="note">No realm is badly short of anything.</p>'}
+  <h2 class="h">Market prices</h2>
+  <p class="note">Gold apiece. Goods the whole world is short of cost more. The Federation pays a little under these prices and sells a little over them, and more for goods it ships in from abroad.</p>
+  <table class="board"><tr><th>Good</th><th>Price</th><th></th><th>In its stores</th></tr>${priceRows}</table>
+  ${emb.length ? `<h2 class="h">Embargoed</h2><p class="note">The Federation will not trade with these realms until the world's memory of their aggression fades.</p><div class="rel-list">${emb.map(kChip).join('')}</div>` : ''}
+  ${traders.length ? `<h2 class="h">Its best customers</h2><table class="board"><tr><th>Realm</th><th>Sold to it</th><th>Bought from it</th></tr>${traders.map(k => `<tr><td>${kChip(k)}</td><td class="mono">${fmtNum(Math.round(k.fedSold))}</td><td class="mono">${fmtNum(Math.round(k.fedBought))}</td></tr>`).join('')}</table>` : ''}
+  <h2 class="h">Latest deals</h2>
+  ${F.deals.length ? `<ul class="deals">${F.deals.slice(0, 15).map(dealLine).join('')}</ul>` : '<p class="note">None yet.</p>'}`;
 }

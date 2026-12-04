@@ -742,6 +742,7 @@ function advancePlot(pl) {
       k.allies.delete(al.id); al.allies.delete(k.id);
       al.grudge.set(k.id, (al.grudge.get(k.id) || 0) + 80);
       declareWar(k, al, 'in a treacherous surprise attack on its own ally', true);
+      addInfamy(k, 30, `for betraying its ally ${kName(al)}`);
       planAttacks(k);
       endPlot(pl, 'struck', `${kName(k)} turned on its ally ${kName(al)} without warning. The betrayal will be remembered for generations.`, '🐍');
       logEvent('plot', `🐍 Treachery! ${kSpan(k)} betrayed its ally ${kSpan(al)} and attacked without warning.`, al.cx, al.cy, true);

@@ -85,6 +85,11 @@ function newKingdom(linId, opts) {
     // the economy of war: atomic warheads in store, the year the first was built, weariness of war (0-1),
     // and the yearly ledger of what the realm lacks and has to spare (realmLedger)
     warheads: 0, builtNuke: 0, weary: 0, ledger: null,
+    // relations (diplomacy.js): pacts of peace (id -> year they run out), sworn allies who join each other's
+    // wars, the realm it pays tribute to, its infamy (0-100), its creed, the realms it fears, its strength
+    // this year, the realm outlaws hold a grudge against, and its dealings with the trade federation
+    pacts: new Map(), allyFull: new Set(), liege: -1, tribY: 0, tribPaid: 0, infamy: 0, infamyY: -99, creed: 'order', threats: null, pw: 0, foe: -1,
+    fedSold: 0, fedBought: 0, embargo: false,
   };
   k.era = eraFor(k.tech);
   G.kingdoms.push(k); G.kMap.set(k.id, k);
@@ -149,7 +154,7 @@ function killKingdom(k, how) {
   if (!k.alive) return;
   k.alive = false; k.fell = year();
   G.kingdoms = G.kingdoms.filter(x => x !== k);
-  for (const o of G.kingdoms) { o.rel.delete(k.id); o.wars.delete(k.id); o.allies.delete(k.id); o.trade.delete(k.id); }
+  for (const o of G.kingdoms) { o.rel.delete(k.id); o.wars.delete(k.id); o.allies.delete(k.id); o.trade.delete(k.id); o.pacts.delete(k.id); o.allyFull.delete(k.id); if (o.liege === k.id) o.liege = -1; }
   G.stats.fallen++;
   k.fellHow = (how || 'its last people scattered').replace(/<[^>]+>/g, '');
   const lr = k.rulerLog[k.rulerLog.length - 1]; if (lr && !lr.to) { lr.to = year(); lr.fate = 'outlived the realm'; }
@@ -329,10 +334,15 @@ function buildCost(type, era) {
   if (type === BT.SPACEPORT) return [10, 10, 25, 5];
   return [6, era >= 2 ? 4 : 0, 0, 0];
 }
+// once a realm uses money, its great works cost gold too, from the town or else the realm's treasury
+const GOLD_COST = { [BT.TOWER]: 6, [BT.FACTORY]: 12, [BT.SPACEPORT]: 30 };
 function planBuilding(s, k, type, i) {
   const [w, st, fe, co] = buildCost(type, k.era);
+  const gold = k.currency && law('gold', true) ? GOLD_COST[type] || 0 : 0;
   if (s.wood < w || s.stone < st || s.ore.iron < fe || s.ore.coal < co) return false;
+  if (gold && Math.max(0, s.gold) + Math.max(0, k.treasury || 0) * 0.5 < gold) return false;
   s.wood -= w; s.stone -= st; s.ore.iron -= fe; s.ore.coal -= co;
+  if (gold) { const g = Math.min(Math.max(0, s.gold), gold); s.gold -= g; k.treasury = (k.treasury || 0) - (gold - g); }
   s.plan = { i, type, t: 30 };
   return true;
 }
@@ -924,12 +934,20 @@ function civilWar(k) {
 }
 
 /* ---------- war & peace ---------- */
-function kPower(k) { let w = 0; for (const id of k.sids) { const s = G.sMap.get(id); if (s) for (const p of s.people) if (p.job === 'warrior') w += p.atk; } return w + k.pop * 0.3; }
-function declareWar(a, b, why, noCascade) {
+// warriors' strength plus the realm's people, counted from its towns (k.pop is only updated once a year,
+// so a realm founded this year would otherwise count as having nobody)
+function kPower(k) { let w = 0, pop = 0; for (const id of k.sids) { const s = G.sMap.get(id); if (!s) continue; pop += s.pop; for (const p of s.people) if (p.job === 'warrior') w += p.atk; } return w + pop * 0.3; }
+// noCascade: this realm is joining someone else's war, so nobody else is drawn in by it.
+// refused: the victim was offered tribute first, so the world judges the attack less harshly.
+function declareWar(a, b, why, noCascade, refused) {
   if (!a.alive || !b.alive || a === b || a.wars.has(b.id)) return;
+  if (!noCascade) judgeWar(a, b, refused);
+  a.pacts.delete(b.id); b.pacts.delete(a.id);
+  if (a.liege === b.id) a.liege = -1;
+  if (b.liege === a.id) b.liege = -1;
   a.wars.set(b.id, { start: year() });
   b.wars.set(a.id, { start: year() });
-  a.allies.delete(b.id); b.allies.delete(a.id); a.trade.delete(b.id); b.trade.delete(a.id);
+  a.allies.delete(b.id); b.allies.delete(a.id); a.allyFull.delete(b.id); b.allyFull.delete(a.id); a.trade.delete(b.id); b.trade.delete(a.id);
   a.rel.set(b.id, -70); b.rel.set(a.id, -70);
   G.stats.wars++;
   a.warLog.push({ enemy: b.id, ename: kName(b), y0: year(), y1: 0, gained: 0, lost: 0, attacker: true });
@@ -938,18 +956,16 @@ function declareWar(a, b, why, noCascade) {
   annal(a, 'war', `Declared war on ${kName(b)} ${whyTxt}.`);
   annal(b, 'war', `${kName(a)} declared war on it ${whyTxt}.`);
   logEvent('war', `${kSpan(a)} declared war on ${kSpan(b)} ${why || pick(CASUS)}.`, b.cx, b.cy, a.pop + b.pop > 200 || a.era >= 4);
-  if (!noCascade) {
-    for (const cid of b.allies) {
-      const c = G.kMap.get(cid);
-      if (c && c.alive && !c.wars.has(a.id) && chance(0.65)) declareWar(c, a, `to honor its alliance with ${kSpan(b)}`, true);
-    }
-  }
+  if (!noCascade) warCascade(a, b);
 }
 function makePeace(a, b) {
   a.wars.delete(b.id); b.wars.delete(a.id);
   a.truce.set(b.id, year() + 15); b.truce.set(a.id, year() + 15);
   a.rel.set(b.id, -15); b.rel.set(a.id, -15);
-  a.grudge.set(b.id, (a.grudge.get(b.id) || 0) + 20); b.grudge.set(a.id, (b.grudge.get(a.id) || 0) + 20);
+  // the side that lost towns holds the deeper grudge; the winner has little to avenge
+  const lostBy = (x, y) => { const w = x.warLog.find(q => q.enemy === y.id && !q.y1); return w ? w.lost - w.gained : 0; };
+  const la = lostBy(a, b), lb = lostBy(b, a);
+  a.grudge.set(b.id, (a.grudge.get(b.id) || 0) + (la > 0 ? 25 : la < 0 ? 5 : 15)); b.grudge.set(a.id, (b.grudge.get(a.id) || 0) + (lb > 0 ? 25 : lb < 0 ? 5 : 15));
   const sites = a.sids.concat(b.sids).map(id => G.sMap.get(id)).filter(Boolean);
   const place = sites.length ? pick(sites).name : 'the Field';
   for (const [x, yk] of [[a, b], [b, a]]) {
@@ -964,85 +980,7 @@ function inContact(a, b) {
   if (a.era >= 6 && b.era >= 6) return true;
   return dist(a.cx, a.cy, b.cx, b.cy) < 45 + (a.era + b.era) * 3;
 }
-function diplomacy() {
-  const ks = G.kingdoms;
-  const omW = G.omen && G.omen.war ? G.omen.war : 1;
-  const omO = G.omen && G.omen.opinion ? G.omen.opinion : 0;
-  for (const k of ks) if (k.alive) realmLedger(k);
-  for (const a of ks) {
-    if (!a.alive) continue;
-    const acap = G.sMap.get(a.capital);
-    const agg = acap ? acap.genes.agg : 1;
-    for (const b of ks) {
-      if (a === b || !b.alive) continue;
-      if (!inContact(a, b)) continue;
-      let o = a.sp === b.sp ? 15 : -4;
-      if (a.religion >= 0 && a.religion === b.religion) o += 15;
-      else if (a.religion >= 0 && b.religion >= 0) o -= a.gov === GOV.Theocracy ? 22 : 6;
-      if (G.borders.has(pairKey(a.id, b.id))) o -= 9;
-      if (a.allies.has(b.id)) o += 30;
-      if (a.trade.has(b.id)) o += 15;
-      // a neighbour with what you lack is worth keeping sweet
-      const gain = a.era >= 2 && b.era >= 2 ? tradeGain(a, b) : 0;
-      o += Math.min(10, gain * 0.3);
-      if (a.wars.has(b.id)) o -= 60;
-      o += traitAdd(a, 'diplo') - (agg - 1) * 22 + omO;
-      if (GOVS[a.gov].elect && GOVS[b.gov].elect) o += 12;
-      if (a.gov === GOV.Dominion || b.gov === GOV.Dominion) o -= 30;
-      if (acap && hasMut(acap, 'psychic')) o += 10;
-      const gr = a.grudge.get(b.id) || 0; o -= gr;
-      if (gr) a.grudge.set(b.id, gr * 0.95);
-      let cur = a.rel.has(b.id) ? a.rel.get(b.id) : 0;
-      cur += (o - cur) * 0.15 + gauss() * 4;
-      cur = clamp(cur, -100, 100);
-      a.rel.set(b.id, cur);
-      const tr = a.truce.get(b.id) || 0;
-      if (G.laws.wars && !a.wars.has(b.id) && year() > tr && cur < -20 && a.wars.size < 2) {
-        const pa = kPower(a), pb = kPower(b);
-        let p = 0.07 * traitMul(a, 'war') * agg * omW * (pa > pb * 0.8 ? 1 : 0.2);
-        if (a.era >= 9 && b.era >= 9) p *= 0.45;
-        if (a.allies.has(b.id)) p *= 0.1;
-        // war would cut off a trading partner's goods; and a realm still weary from its last war waits
-        if (a.trade.has(b.id)) p *= 0.4;
-        p *= 1 - a.weary * 0.8;
-        // nobody wants to start a war with a realm that has atomic weapons, unless they have them too
-        if (b.warheads > 0 && !a.warheads) p *= 0.3;
-        if (chance(p)) declareWar(a, b, b.religion !== a.religion && a.gov === GOV.Theocracy ? 'in a holy war' : pick(CASUS));
-      }
-      if (!a.wars.has(b.id)) {
-        const bo = b.rel.has(a.id) ? b.rel.get(a.id) : 0;
-        if (!a.allies.has(b.id) && cur > 45 && bo > 45 && chance(0.08)) {
-          if (!law('alliances', true)) continue;
-          a.allies.add(b.id); b.allies.add(a.id);
-          logEvent('peace', `${kSpan(a)} and ${kSpan(b)} forged an alliance.`, a.cx, a.cy, false);
-        } else if (a.allies.has(b.id) && (cur < 5 || bo < 5)) {
-          a.allies.delete(b.id); b.allies.delete(a.id);
-          logEvent('peace', `The alliance between ${kSpan(a)} and ${kSpan(b)} collapsed.`, a.cx, a.cy, false);
-        }
-        // realms trade when they get on, or when each has what the other lacks, even if they don't
-        const bar = gain > 10 ? -15 : 5;
-        if (!a.trade.has(b.id) && cur > bar && bo > bar && a.era >= 2 && b.era >= 2 && chance(0.12 + Math.min(0.25, gain * 0.01))) {
-          a.trade.add(b.id); b.trade.add(a.id);
-          if (gain > 10 && chance(0.5)) logEvent('peace', `${kSpan(a)} and ${kSpan(b)} opened trade, each needing what the other had.`, a.cx, a.cy, false);
-        }
-        else if (a.trade.has(b.id) && cur < (gain > 10 ? -40 : -20)) { a.trade.delete(b.id); b.trade.delete(a.id); }
-        if (a.allies.has(b.id) && a.sp === b.sp && a.era >= 7 && b.era >= 7 && cur > 75 && bo > 75 && chance(0.012)) { unify(a, b); return; }
-        if (b.sids.length <= 2 && a.sids.length >= 6 && a.sp === b.sp && bo > 20 && G.borders.has(pairKey(a.id, b.id)) && !b.wars.size && chance(0.05)) { annex(a, b); return; }
-      }
-    }
-    for (const [bid, w] of a.wars) {
-      const b = G.kMap.get(bid);
-      if (!b || !b.alive) { a.wars.delete(bid); continue; }
-      if (a.id > bid && b.wars.has(a.id)) continue;
-      const yrs = year() - w.start;
-      let p = 0.02 + yrs * 0.012 + (a.weary + b.weary) * 0.12;
-      if (a.sids.length <= 1 || b.sids.length <= 1) p += 0.1;
-      p *= (traitMul(a, 'war') < 1 ? 1.8 : 1) * (traitMul(b, 'war') < 1 ? 1.8 : 1);
-      if (yrs < 3) p = 0;
-      if (chance(p)) makePeace(a, b);
-    }
-  }
-}
+// diplomacy() is in diplomacy.js
 function unify(a, b) {
   const big = a.pop >= b.pop ? a : b, small = big === a ? b : a;
   const smallName = kSpan(small);
@@ -1282,7 +1220,7 @@ function kingdomYear(k) {
     if (n) logEvent('evo', `Gene-crafters of ${kSpan(k)} engineered the <b>${MUTATIONS[m].n}</b> trait into their people.`, k.cx, k.cy, false);
   }
   if (G.laws.machines && hasTech(k, 'Artificial Minds') && k.lang !== 'synth' && k.sids.length >= 3 && chance(0.007 * (rulerTraits(k).includes('mad') ? 3 : 1))) machineUprising(k);
-  if (k.wars.size) { warUpkeep(k); planAttacks(k); } else k.weary = Math.max(0, k.weary - 0.15);
+  if (k.wars.size) { warUpkeep(k); hireSellswords(k); planAttacks(k); } else k.weary = Math.max(0, k.weary - 0.15);
   buildArsenal(k);
   if (k.trade.size && chance(0.5)) spawnTrade(k);
   if (chance(0.6)) spawnHaul(k);
@@ -1363,7 +1301,7 @@ function ascendKingdom(k) {
   annal(k, 'ascend', 'Completed the Ascension Project and left the world behind.');
   G.firsts.asc = G.firsts.asc || [];
   G.firsts.asc.push({ name: kName(k), css: k.css, year: year() });
-  if (k.alive) { k.alive = false; k.fell = year(); G.kingdoms = G.kingdoms.filter(x => x !== k); for (const o of G.kingdoms) { o.rel.delete(k.id); o.wars.delete(k.id); o.allies.delete(k.id); o.trade.delete(k.id); } }
+  if (k.alive) { k.alive = false; k.fell = year(); G.kingdoms = G.kingdoms.filter(x => x !== k); for (const o of G.kingdoms) { o.rel.delete(k.id); o.wars.delete(k.id); o.allies.delete(k.id); o.trade.delete(k.id); o.pacts.delete(k.id); o.allyFull.delete(k.id); if (o.liege === k.id) o.liege = -1; } }
   logEvent('ascend', `${name} has ASCENDED. Their people became light and left this world, leaving only crystal relics behind.`, k.cx, k.cy, true);
 }
 
@@ -1387,6 +1325,7 @@ function worldYear() {
   if (G.laws.plots !== false) plotsYear();
   migrantsYear();
   outlawYear();
+  outlawRaids();
   economyWorldYear();
   gatesYear();
   for (const u of G.units) if (u.kind === 'person' && !u.dead && u.sid < 0 && !u.grp && u.pers && chance(0.04)) { if (u.hermit) story(u, '🌲', pick(['Talked to a squirrel for an entire afternoon.', 'Built a tiny hut out of sticks and pride.', 'Was mistaken for a bush by a passing hunter.', 'Grew a beard (or something like one) down to the knees.'])); }

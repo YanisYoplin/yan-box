@@ -15,6 +15,7 @@ function defaultLaws() {
     dayNight: 'auto', clouds: true, weather: true,
     // realms & politics
     civilWar: true, plots: true, treachery: true, secession: true, colonies: true, alliances: true, elections: true, borderWars: true,
+    reputation: true, tribute: true, federation: true,
     // economy
     gold: true, wealthGap: 1, books: true, inventions: true, setbacks: true, expeditions: true,
     // people & society

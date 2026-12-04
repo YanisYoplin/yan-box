@@ -15,7 +15,8 @@ function killUnit(u) {
   if (u.dead) return;
   u.dead = true;
   G.uMap.delete(u.id);
-  if (u.kind === 'caravan' && u.home) { const k = G.kMap.get(u.kid); if (k) k.haulsOut = Math.max(0, (k.haulsOut || 0) - 1); }
+  if (u.fed) { if (G.fed) G.fed.out = Math.max(0, G.fed.out - 1); }
+  else if (u.kind === 'caravan' && u.home) { const k = G.kMap.get(u.kid); if (k) k.haulsOut = Math.max(0, (k.haulsOut || 0) - 1); }
   else if (u.kind === 'caravan' || (u.kind === 'ship' && u.purpose === 'trade')) { const k = G.kMap.get(u.kid); if (k) k.tradeOut = Math.max(0, (k.tradeOut || 0) - 1); }
   if (u.kind === 'ship' && u.gid) {
     const g = G.groups.get(u.gid);
@@ -541,7 +542,11 @@ function captureSettlement(g, ms, t, k) {
   if (old) { const wo = (old.warLog || []).find(w => w.enemy === k.id && !w.y1); if (wo) wo.lost++; }
   annal(k, 'capture', `Captured ${who(t)}${old ? ' from ' + kName(old) : ''}${wasCap ? ', sacking its capital' : ''}.`);
   if (old) annal(old, 'loss', `Lost ${who(t)} to ${kName(k)}${wasCap ? ' — the capital itself' : ''}.`);
+  const weak = old && !old.outlaw && kPower(old) < kPower(k) * 0.5;
   transferSettlement(t, k);
+  // the world judges conquest of the weak, and wiping out a realm most of all
+  if (old && !old.alive && !old.outlaw) addInfamy(k, 8, `for destroying ${kName(old)}`);
+  else if (weak) addInfamy(k, 3, `for preying on weaker realms like ${kName(old)}`);
   const home = G.sMap.get(g.from);
   const sameLand = home && G.landId[idx(home.x, home.y)] === G.landId[idx(t.x, t.y)];
   for (const m of ms) {
@@ -566,6 +571,7 @@ function spawnAirliner(k) {
 function launchNuke(src, k, tgt) {
   const ek = G.kMap.get(tgt.kid);
   G.stats.nukes++;
+  addInfamy(k, 40, 'for using atomic weapons');
   logEvent('war', `☢️ ${kSpan(k)} launched an atomic weapon at ${sName(tgt)}${ek ? ' of ' + kSpan(ek) : ''}!`, tgt.x, tgt.y, true);
   const d = dist(src.x, src.y, tgt.x, tgt.y);
   return addUnit({ kind: 'missile', kid: k.id, x: src.x + 0.5, y: src.y + 0.5, x0: src.x + 0.5, y0: src.y + 0.5, x1: tgt.x + 0.5, y1: tgt.y + 0.5, t: 0, dur: Math.round(10 + d / 6) });
@@ -1135,7 +1141,7 @@ function updateUnits() {
 function updShip(u) {
   if (u.purpose === 'war') { updWarship(u); return; }
   if (u.purpose === 'trade') {
-    if (followPath(u, 0.34 * (u.era >= 7 ? 1.6 : 1))) { tradeArrive(u); killUnit(u); }
+    if (followPath(u, 0.34 * (u.era >= 7 ? 1.6 : 1))) { if (u.fed ? fedArrive(u) : (tradeArrive(u), false)) return; killUnit(u); }
   }
   // fleets & colony ships are moved by their group
 }
@@ -1148,7 +1154,8 @@ function tradeArrive(u) {
   if (A) A.gold += 3; if (B) B.gold += 3;
   unloadCargo(u);
 }
-function updCaravan(u) { if (followPath(u, terrainSpeed(u, 0.22))) { tradeArrive(u); killUnit(u); } }
+// the Federation's caravans are merchant convoys, faster than a realm's own
+function updCaravan(u) { if (followPath(u, terrainSpeed(u, u.fed ? 0.4 : 0.22))) { if (u.fed ? fedArrive(u) : (tradeArrive(u), false)) return; killUnit(u); } }
 function updPlane(u) {
   const sp = u.era >= 10 ? 1.4 : 0.9;
   if (moveToward(u, u.tx, u.ty, sp)) {
