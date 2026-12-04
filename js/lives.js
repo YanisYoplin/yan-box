@@ -240,39 +240,7 @@ function passArtifacts(p, cause) {
   p.arts = [];
 }
 
-/* ---------- justice ---------- */
-function judge(culprit, crime, s, k) {
-  const tr = rulerTraits(k);
-  const ruler = findPerson(k.rulerId);
-  let verdict;
-  // nepotism: rulers go easy on their own family and best friends
-  if (ruler && (ruler.lover === culprit.id || ruler.friend === culprit.id || related(ruler, culprit) || opinion(ruler, culprit) > 55) && !(crime === 'murder' && tr.includes('just'))) {
-    const rel = ruler.lover === culprit.id ? 'their own spouse' : ruler.friend === culprit.id ? 'their best friend' : related(ruler, culprit) ? 'their own kin' : 'their old friend';
-    story(culprit, '⚖️', `Was pardoned for ${crime} by ${rel}, ${who(ruler)}, who said "just don't do it again, and don't tell anyone."`);
-    story(ruler, '🙈', `Pardoned ${who(culprit)} for ${crime}. The people noticed.`);
-    remember(culprit, 6, 'Being related to the ruler is the best job I ever had.');
-    if (s) s.happy = clamp(s.happy - 0.04, 0, 1);
-    culprit.crimes = (culprit.crimes || 0) + 1;
-    return 'pardoned';
-  }
-  const J = law('justice', 'normal');
-  if (J === 'lenient') verdict = crime === 'murder' ? 'exiled' : (chance(0.5) ? 'pardoned' : 'fined');
-  else if (J === 'harsh') verdict = crime === 'murder' || chance(0.4) ? 'executed' : 'exiled';
-  else if (tr.includes('cruel') || tr.includes('mad') || (crime === 'murder' && tr.includes('just') && chance(0.5))) verdict = 'executed';
-  else if (tr.includes('peaceful') || tr.includes('charismatic')) verdict = 'pardoned';
-  else if (crime === 'murder' || chance(0.35)) verdict = 'exiled';
-  else verdict = 'fined';
-  const rn = ruler ? ruler.name : 'the elders';
-  if (verdict === 'executed') { story(culprit, '⚖️', `Was sentenced to death by ${rn} for ${crime}.`); killPerson(culprit, `executed for ${crime}`); }
-  else if (verdict === 'exiled') {
-    story(culprit, '⚖️', `Was exiled from ${who(s)} by ${rn} for ${crime}.`); remember(culprit, -30, 'Exiled. Fine. I never liked {city} anyway.');
-    setHome(culprit, -1); culprit.kid = -1; culprit.exile = true; culprit.exileFrom = k.id; culprit.st = 'idle';
-  } else if (verdict === 'pardoned') { story(culprit, '⚖️', `Was pardoned by ${rn} for ${crime}. Promised to do better. Probably won't.`); remember(culprit, 10, 'Pardoned! The ruler is soft. Good to know.'); }
-  else { story(culprit, '⚖️', `Was fined everything they owned for ${crime}.`); culprit.coins = 0; remember(culprit, -15, 'They took my coins. And my dignity. Mostly the coins.'); }
-  culprit.crimes = (culprit.crimes || 0) + 1;
-  if (culprit.crimes >= 2 && crime === 'theft') nickname(culprit, 'thief');
-  return verdict;
-}
+// judging crimes lives in justice.js
 
 /* ---------- yearly life ---------- */
 function positionsYear(s, k) {
@@ -304,6 +272,7 @@ function positionsYear(s, k) {
 }
 function lifeYear(p, s, k) {
   if (!p.pers) return;
+  if (p.jailT) { prisonYear(p, s, k); return; }
   p.mems = p.mems.filter(e => e.until > G.tick);
   p.mood = computeMood(p);
   if (p.pet && year() > p.pet.until) { story(p, '🐾', `Buried their beloved ${p.pet.sp} ${p.pet.n}.`); remember(p, -20, `${p.pet.n} is gone. Who will chew my boots now?`); p.pet = null; }
@@ -326,7 +295,7 @@ function lifeYear(p, s, k) {
   const rival = G.uMap.get(p.rival);
   if (rival && rival.sid === p.sid) add(1.6 * p.pers.temper + (p.traits.includes('bloodthirsty') ? 1.5 : 0) + (opinion(p, rival) < -70 ? 1.5 : 0), () => brawl(p, rival, s, k));
   for (const fid of (p.foes || [])) { const f = G.uMap.get(fid); if (f && f.sid === p.sid && !f.grp) { add(2 + p.pers.temper * 2, () => brawl(p, f, s, k)); break; } }
-  if (law('crime', true) && k.currency && (p.pers.greed > 0.6 || (p.coins || 0) < 1)) add(0.7 * p.pers.greed + 0.1, () => theft(p, s, k));
+  if (law('crime', true) && k.currency && (p.pers.greed > 0.6 || (p.coins || 0) < 1)) add((0.7 * p.pers.greed + 0.1) * crimeMult(s), () => theft(p, s, k));
   if (!p.pet) add(1, () => adoptPet(p, s));
   if (p.pers.faith > 0.7) add(0.8, () => { story(p, '🙏', `Went on a pilgrimage to ${G.sMap.get(k.capital) ? G.sMap.get(k.capital).name : 'a holy hill'} and came back glowing.`); remember(p, 15, 'I have seen the holy place. It was mostly a rock. A very holy rock.'); });
   if ((p.traits.includes('brave') || p.traits.includes('bloodthirsty')) && (p.job === 'warrior' || p.job === 'hunter')) { const m = nearestMonsterName(p, 60); if (m) add(3, () => quest(p, m)); }
@@ -430,14 +399,15 @@ function reconcile(p, o) {
 }
 function theft(p, s, k) {
   const arts = s.people.filter(o => o !== p && o.arts && o.arts.length);
-  let what, victim = null;
+  let what, victim = null, artTheft = false;
   if (arts.length && chance(0.25)) {
+    artTheft = true;
     victim = pick(arts); const a = G.aMap.get(victim.arts[0]);
     if (!a) return;
     what = a.name;
     victim.arts = victim.arts.filter(x => x !== a.id); p.arts.push(a.id); a.owner = p.id; a.ownerName = p.name;
     a.hist.push({ y: year(), t: `Stolen from ${victim.name} by ${p.name}.` });
-    logEvent('crime', `${esc(p.name)} stole the artifact <b>${esc(a.name)}</b> from ${esc(victim.name)} in ${sName(s)}.`, s.x, s.y, false);
+    if (chance(0.25)) logEvent('crime', `${esc(p.name)} stole the artifact <b>${esc(a.name)}</b> from ${esc(victim.name)} in ${sName(s)}.`, s.x, s.y, false);
   } else {
     const rich = s.people.filter(o => o !== p && (o.coins || 0) > 5).sort((a, b) => b.coins - a.coins)[0];
     if (rich) { const n = Math.ceil(rich.coins * 0.5); rich.coins -= n; p.coins += n; victim = rich; what = `${n} coins`; }
@@ -450,12 +420,11 @@ function theft(p, s, k) {
   story(p, '🫳', `Stole ${what}${victim ? ' from ' + victim.name : ''}.`);
   remember(p, 8, 'Nobody saw. Nobody saw. Did anybody see?');
   if (victim) { story(victim, '😠', `Was robbed of ${what}.`); remember(victim, -15, 'Somebody robbed me. I have suspicions. Many suspicions.'); }
-  const caught = 0.35 + (rulerTraits(k).includes('paranoid') ? 0.25 : 0) - (p.traits.includes('lucky') ? 0.2 : 0);
-  if (chance(caught)) {
-    story(p, '🚨', 'Got caught.');
-    if (victim && what !== undefined && p.arts.length) { const a = G.aMap.get(p.arts[p.arts.length - 1]); if (a && victim.arts) { p.arts.pop(); victim.arts.push(a.id); a.owner = victim.id; a.ownerName = victim.name; a.hist.push({ y: year(), t: `Returned to ${victim.name} after the thief was caught.` }); } }
-    judge(p, 'theft', s, k);
-  }
+  if (!chance(catchChance(p, s, k))) { unsolvedCrime(p, artTheft ? 'artifact theft' : 'theft', s, k, victim); return; }
+  story(p, '🚨', 'Got caught.');
+  // a stolen artifact goes back to its owner
+  if (artTheft && victim && victim.arts && p.arts.length) { const a = G.aMap.get(p.arts[p.arts.length - 1]); if (a) { p.arts.pop(); victim.arts.push(a.id); a.owner = victim.id; a.ownerName = victim.name; a.hist.push({ y: year(), t: `Returned to ${victim.name} after the thief was caught.` }); } }
+  judge(p, artTheft ? 'artifact theft' : 'theft', s, k);
 }
 function inspiration(p, s, k) {
   const a = makeArtifact(p, s, k);
@@ -773,6 +742,7 @@ function advancePlot(pl) {
       k.allies.delete(al.id); al.allies.delete(k.id);
       al.grudge.set(k.id, (al.grudge.get(k.id) || 0) + 80);
       declareWar(k, al, 'in a treacherous surprise attack on its own ally', true);
+      addInfamy(k, 30, `for betraying its ally ${kName(al)}`);
       planAttacks(k);
       endPlot(pl, 'struck', `${kName(k)} turned on its ally ${kName(al)} without warning. The betrayal will be remembered for generations.`, '🐍');
       logEvent('plot', `🐍 Treachery! ${kSpan(k)} betrayed its ally ${kSpan(al)} and attacked without warning.`, al.cx, al.cy, true);

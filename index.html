@@ -3,7 +3,7 @@
 <title>Yan Box</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Nunito:wght@400;600;700&family=Pixelify+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,500;0,700;0,800;0,900;1,400;1,500;1,700;1,900&family=Alegreya+Sans:wght@400;500;700&family=Pixelify+Sans:wght@500;600&display=swap">
 <style>
 /* Layout: an orrery console. The living world fills the screen; instruments float at its edges in smoked glass. */
 :root {
@@ -459,61 +459,216 @@ input[type=text] { font: inherit; font-family: var(--f-mono); color: var(--ink);
 }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 
-/* ---------- Yan Box theme: carved walnut frames, parchment ink, pixel lettering, matching the world's sprites ---------- */
+/* ---------- Yan Box theme: the chronicle ----------
+   The world is drawn in pixels; everything around it is the chronicle of that world.
+   Panels are indigo ink, text is vellum, and ochre marks what you've chosen (and the gods).
+   Alegreya (a serif made for long reading) carries titles, lives and sagas;
+   Alegreya Sans carries controls and numbers. Madder and verdigris only ever mean war and peace. */
 :root {
-  --void: #0d0b08;
-  --glass: rgba(38, 29, 21, 0.96);
-  --glass-hi: #2e2419;
-  --line: rgba(222, 186, 128, 0.2);
-  --line-hi: rgba(222, 186, 128, 0.4);
-  --ink: #f3e6cc;
-  --muted: #bca98b;
-  --faint: #8b7a62;
-  --gold: #f2b84b;
-  --gold-ink: #24180a;
-  --war: #e0574a;
-  --peace: #84c96e;
-  --sci: #92b6ff;
-  --f-display: "Pixelify Sans", "Trebuchet MS", sans-serif;
-  --f-body: "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --r: 6px;
+  --void: #0b0e17;
+  --ink-0: #151a28;        /* panels */
+  --ink-1: #1c2234;        /* raised: headers, hovered rows */
+  --ink-2: #252c42;        /* pressed / selected surfaces */
+  --glass: var(--ink-0);
+  --glass-hi: var(--ink-0);
+  --line: rgba(236, 227, 204, 0.12);
+  --line-hi: rgba(236, 227, 204, 0.24);
+  --ink: #ece3cc;          /* vellum */
+  --muted: #a4a294;        /* pewter */
+  --faint: #757567;
+  --gold: #d8a443;         /* ochre */
+  --gold-ink: #1a1408;
+  --war: #cf5a4a;          /* madder */
+  --peace: #5fb39c;        /* verdigris */
+  --sci: #8fa8e8;
+  --f-display: "Alegreya", "Iowan Old Style", Georgia, serif;
+  --f-body: "Alegreya Sans", "Gill Sans", system-ui, sans-serif;
+  --f-mono: "Alegreya Sans", "Gill Sans", system-ui, sans-serif;
+  --r: 4px;
 }
-body { font-size: 13.5px; }
-.glass { background: var(--glass); border: 2px solid #120d08; backdrop-filter: none; -webkit-backdrop-filter: none;
-  box-shadow: inset 0 0 0 1px rgba(255, 214, 150, 0.14), inset 0 2px 0 rgba(255, 220, 160, 0.07), 0 4px 0 rgba(0, 0, 0, 0.4); }
-.label, .sec h3, .h3, .i-eyebrow, .nhead, .nkick, #board h2, .mast small, .ny { font-family: var(--f-display); text-transform: none; letter-spacing: 0.02em; font-weight: 500; }
-.label, .sec h3, .h3 { font-size: 12.5px; color: #d9b980; }
-.i-eyebrow { font-size: 12px; color: var(--muted); }
-.i-title, #sheet h1, .tlogo, #logo, .mast span, .pcard header h1, h2.h { font-family: var(--f-display); font-weight: 600; letter-spacing: 0.02em; }
-.i-title { font-size: 22px; }
-#logo, .tlogo { letter-spacing: 0.12em; color: var(--gold); text-shadow: 0 2px 0 #3a2410; }
-.tlogo { font-size: clamp(42px, 8vw, 66px); padding-left: 0.12em; }
-#year, .stat b, .kv b, .tile b, #speed button { font-family: var(--f-display); font-weight: 500; letter-spacing: 0.02em; }
-.chip { border-radius: 4px; border-color: var(--line-hi); background: rgba(0, 0, 0, 0.18); }
-.act { border-radius: 4px; border: 2px solid #120d08; background: #3a2d20; box-shadow: inset 0 1px 0 rgba(255, 220, 160, 0.15), 0 2px 0 rgba(0, 0, 0, 0.4); }
-.act:hover { background: #47372a; }
-.act.primary { background: var(--gold); color: var(--gold-ink); border-color: #5a3d12; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 0 rgba(0, 0, 0, 0.4); }
-.bar { background: rgba(0, 0, 0, 0.35); border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.3); }
-.bar i { border-radius: 1px; }
-.cat.on { background: rgba(242, 184, 75, 0.16); box-shadow: inset 0 0 0 2px rgba(242, 184, 75, 0.55); }
-.pw { border-radius: 4px; }
-.pw.on { background: rgba(242, 184, 75, 0.16); border-color: rgba(242, 184, 75, 0.7); }
+body { font-family: var(--f-body); font-size: 14px; line-height: 1.4; font-variant-numeric: lining-nums tabular-nums; }
+[hidden] { display: none !important; }
+.glass { background: var(--ink-0); border: 1px solid var(--line-hi); border-radius: var(--r); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: 0 14px 36px rgba(3, 5, 12, 0.5); }
+.mono { font-family: var(--f-body); }
+
+/* labels: sentence case, quiet, never shouting */
+.label, .i-eyebrow, .nhead, .nkick, table.rank th { font-family: var(--f-body); font-size: 12.5px; letter-spacing: 0; text-transform: none; font-weight: 400; color: var(--muted); }
+.sec h3, .h3 { font-family: var(--f-display); font-style: italic; font-weight: 500; font-size: 15.5px; letter-spacing: 0; text-transform: none; color: var(--ink); margin: 0 0 6px; }
+h2.h, .atlas-world h4 { font-family: var(--f-display); font-weight: 700; font-size: 18px; letter-spacing: 0; margin: 20px 0 8px; }
+.i-title, #sheet h1, .pcard header h1, .mast span { font-family: var(--f-display); font-weight: 800; letter-spacing: -0.005em; }
+.i-title { font-size: 25px; line-height: 1.1; margin: 2px 30px 8px 0; }
+#sheet h1 { font-size: 24px; }
+
+/* the top strip: flush with the edge of the screen, like the head of a page */
+#top { top: 0; left: 0; right: 0; border-radius: 0; border-width: 0 0 1px; box-shadow: none; padding: 7px var(--edge-r) 7px var(--edge); gap: 14px; }
+#logo { font-family: var(--f-display); font-weight: 900; font-style: italic; font-size: 22px; letter-spacing: 0; color: var(--ink); text-shadow: none; padding-right: 2px; }
+#clock { border-left-color: var(--line); }
+#year { font-family: var(--f-display); font-weight: 700; font-size: 17px; letter-spacing: 0; }
+#age { font-size: 12.5px; }
+#stats { border-left-color: var(--line); }
+.stat b, .kv b, .tile b { font-family: var(--f-body); font-weight: 700; letter-spacing: 0; }
+.stat b { font-size: 15px; }
+.stat .label { font-size: 11.5px; }
+#speed { background: transparent; border: 1px solid var(--line); border-radius: var(--r); }
+#speed button { font-family: var(--f-body); font-size: 13px; border-radius: 2px; }
+#speed button.on { background: var(--gold); color: var(--gold-ink); font-weight: 700; }
+.nav { font-size: 14px; border-radius: var(--r); }
+.nav .k { font-family: var(--f-body); color: var(--faint); }
+.navgold { color: var(--gold) !important; border-color: rgba(216, 164, 67, 0.35) !important; }
+select { border-radius: var(--r); background: var(--ink-1); }
+#board, #insp { top: 58px; }
+#board h2 { font-family: var(--f-display); font-weight: 700; font-size: 16px; letter-spacing: 0; }
+#resLegend { top: 58px; }
+#insp { max-height: calc(100% - 58px - 150px); }
+
+/* the inspector reads like a page; its spine takes the colour of the realm you are looking at */
+#insp { border-left: 3px solid var(--spine, var(--gold)); padding: 16px 16px 16px 18px; }
+#insp .close { border-radius: var(--r); }
+.i-eyebrow { font-size: 13px; }
+.i-sub { gap: 6px; }
+.kv { gap: 10px 14px; }
+.kv b { font-size: 15px; }
+.sec { border-top-color: var(--line); padding-top: 12px; margin-top: 12px; }
+.chip { border-radius: 3px; border: 1px solid var(--line); background: var(--ink-1); font-size: 12.5px; padding: 2px 8px; }
+.chip b { font-weight: 700; }
+.chip.bad { border-color: rgba(207, 90, 74, 0.55); color: #f0b0a6; background: rgba(207, 90, 74, 0.08); }
+.chip.good { border-color: rgba(95, 179, 156, 0.55); color: #b4e6d6; }
+.chip.gold { border-color: rgba(216, 164, 67, 0.55); color: #f1d095; }
+.chip.low { border-style: dashed; }
+.chip.low small { color: #f0b0a6; font-size: 11.5px; }
+.bar { background: var(--ink-2); border-radius: 2px; box-shadow: none; }
+.bar i { border-radius: 2px; }
+.prow { border-radius: 3px; font-size: 13.5px; }
+.prow .pj { font-family: var(--f-body); font-size: 12.5px; }
+.prow:hover, .hrow:hover:not(.on), .ev:hover, .tl:hover { background: var(--ink-1); }
+.itabs { background: var(--ink-1); border-radius: 0; }
+.itab { border-radius: 3px; font-size: 12.5px; }
+.itab.on { border-color: var(--gold); background: rgba(216, 164, 67, 0.12); }
+.plink { color: #f0d08f; text-decoration-color: rgba(240, 208, 143, 0.35); }
+p.note { font-size: 13px; }
+
+/* lives, sagas and the Herald are read, so they are set in the serif with old-style figures */
+.story li, .saga p, .leg .bio, .nitem .nbody, .nlead .nbody, .bubble, .thoughts, .artrow, .ev, .motto, .ttag { font-variant-numeric: oldstyle-nums proportional-nums; }
+.story li { font-family: var(--f-display); font-size: 14px; line-height: 1.45; grid-template-columns: 44px 20px 1fr; }
+.story li:nth-child(odd) { background: transparent; }
+.story li + li { border-top: 1px solid rgba(236, 227, 204, 0.05); }
+.story .sy, .thoughts .sy, .ev .y, .list .y, .ny, .toast .ty, #phLog li .y { font-family: var(--f-body); font-variant-numeric: lining-nums tabular-nums; color: var(--muted); }
+.saga p { font-family: var(--f-display); font-size: 14px; line-height: 1.55; }
+.saga.big p { font-size: 15.5px; line-height: 1.6; }
+.ev { font-family: var(--f-display); font-size: 14.5px; }
+.nlead .nbody { font-size: 21px; }
+.nitem.sev3 .nbody { font-size: 16px; }
+.mast span { font-size: 32px; }
+.mast small { font-family: var(--f-body); font-size: 12.5px; }
+.bubble { background: var(--ink); color: #241c10; border-radius: 3px; font-family: var(--f-display); font-size: 14px; }
+.bubble::after { border-top-color: var(--ink); }
+
+/* controls */
+.act { border-radius: 3px; border: 1px solid var(--line-hi); background: transparent; box-shadow: none; font-size: 13px; padding: 6px 12px; }
+.act:hover { background: var(--ink-1); }
+.act.primary { background: var(--gold); color: var(--gold-ink); border-color: var(--gold); box-shadow: none; font-weight: 700; }
+.act.primary:hover { background: #e3b257; }
+.act[disabled] { opacity: 0.45; cursor: not-allowed; }
+.seg button, .filters button { border-radius: 3px; font-size: 13px; }
+.seg button.on { color: var(--ink); border-color: var(--gold); background: rgba(216, 164, 67, 0.14); }
+.filters button.on { color: var(--gold-ink); background: var(--gold); border-color: var(--gold); box-shadow: none; }
+/* tabs are tabs: an underline marks the open one */
+.ctabs { gap: 2px; }
+.ctabs button { border-radius: 0; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px; font-size: 14px; }
+.ctabs button.on { background: transparent; border-bottom-color: var(--gold); box-shadow: none; color: var(--ink); }
+.cat { border-radius: 3px; font-size: 13.5px; }
+.cat.on { background: rgba(216, 164, 67, 0.14); box-shadow: inset 0 -2px 0 var(--gold); }
+.pw { border-radius: 3px; }
+.pw .pn { font-size: 11px; }
+.pw.on { background: rgba(216, 164, 67, 0.14); border-color: rgba(216, 164, 67, 0.7); }
 .pw .pi img, .pw .pi svg { width: 26px; height: 26px; image-rendering: pixelated; }
-.pw .pi svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; color: #e8d3aa; }
+.pw .pi svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; color: var(--ink); }
 .cat .ci svg, .itab svg, .ctabs svg, .ev svg.gl, .toast .ti svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
-#sheet { background: var(--glass-hi); }
-#sheet > header, .pcard header { border-bottom: 2px solid #120d08; box-shadow: 0 1px 0 rgba(255, 220, 160, 0.08); }
-.ctabs button, .filters button, .seg button { border-radius: 4px; }
-.ctabs button.on, .filters button.on { box-shadow: inset 0 0 0 1px rgba(242, 184, 75, 0.6); }
-.story li:nth-child(odd) { background: rgba(255, 230, 190, 0.035); }
-.bubble { background: #f3e6cc; color: #2a1d10; border-radius: 6px; font-family: var(--f-body); }
-.bubble::after { border-top-color: #f3e6cc; }
-.toast { border-radius: 6px; }
-.itab { border-radius: 4px; }
-#title { background: radial-gradient(ellipse at 50% 40%, rgba(13, 11, 8, 0.3), rgba(13, 11, 8, 0.86) 75%); }
-.tcard { background: rgba(38, 29, 21, 0.97); }
-#speed { background: rgba(0, 0, 0, 0.25); border-radius: 4px; }
-#speed button.on { background: var(--gold); color: var(--gold-ink); }
+#tooldesc { font-size: 13px; }
+#layerBtn.on { background: rgba(216, 164, 67, 0.14); color: var(--ink); border-color: var(--gold); }
+input[type=text] { font-family: var(--f-body); border-radius: 3px; background: var(--ink-1); }
+
+/* panels opened over the world */
+#modal { background: rgba(6, 8, 15, 0.62); }
+#sheet { background: var(--ink-0); }
+#sheet > header, .pcard header { border-bottom: 1px solid var(--line); box-shadow: none; padding: 16px 18px 10px 22px; }
+#sheet .x { border-radius: var(--r); }
+table.rank td { border-bottom-color: rgba(236, 227, 204, 0.06); }
+table.rank td.n { font-family: var(--f-body); }
+.toast { border-radius: var(--r); font-size: 13.5px; }
+.tip { background: var(--ink-1); border-color: var(--line-hi); border-radius: 3px; font-size: 12.5px; }
+
+/* the Almanac's ledger: grouped rows of figures on hairline rules */
+.ledger { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px 28px; }
+.ledger section h3 { font-family: var(--f-display); font-style: italic; font-weight: 500; font-size: 15.5px; margin: 0 0 4px; }
+.ledger dl { margin: 0; }
+.ledger dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 5px 0; border-bottom: 1px solid rgba(236, 227, 204, 0.07); }
+.ledger dt { color: var(--muted); }
+.ledger dd { margin: 0; font-weight: 700; font-size: 15px; }
+.chartbox .xhair { position: absolute; top: 8px; bottom: 22px; width: 1px; background: var(--line-hi); pointer-events: none; display: none; }
+.legend { font-size: 12.5px; }
+.legend i { border-radius: 2px; }
+
+/* the title screen: the one loud thing */
+#title { background: radial-gradient(ellipse at 50% 38%, rgba(11, 14, 23, 0.2), rgba(11, 14, 23, 0.88) 72%); }
+.tcard { width: min(660px, 100%); background: rgba(21, 26, 40, 0.94); border: 1px solid var(--line-hi); padding: 30px 34px 26px; }
+.tlogo { font-family: var(--f-display); font-weight: 900; font-style: italic; font-size: clamp(64px, 12vw, 124px); line-height: 0.9; letter-spacing: -0.02em; color: var(--ink); text-shadow: none; text-align: left; padding: 0; margin: 0 0 12px; }
+.tlogo::after { content: ''; display: block; width: 2.4em; height: 4px; margin-top: 10px; background: var(--gold); font-size: 0.3em; }
+.ttag { text-align: left; font-family: var(--f-display); font-style: italic; font-size: 18px; line-height: 1.45; margin: 0 0 4px; max-width: 44ch; }
+.tsub { text-align: left; font-family: var(--f-body); font-size: 13px; letter-spacing: 0; }
+.help { font-size: 12.5px; }
+.help kbd { font-family: var(--f-body); border-radius: 3px; }
+
+/* the history panel and legends */
+#phYear { font-family: var(--f-display); font-size: 16px; font-weight: 700; }
+#phLog { font-family: var(--f-display); font-size: 13.5px; }
+.ph-bar { background: var(--ink-2); }
+.atlas-world { border-radius: 3px; }
+
+@media (max-width: 860px) {
+  #board, #insp { top: auto; }
+  .tlogo { font-size: clamp(54px, 16vw, 80px); }
+}
+
+/* ---------- resources legend ---------- */
+#resLegend { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; padding: 6px 12px; z-index: 4; font-size: 11.5px; max-width: calc(100% - 32px); }
+#resLegend[hidden] { display: none; }
+.atlas-worlds { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); margin: 8px 0 14px; }
+.atlas-world { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 4px; }
+.atlas-world.here { border-color: var(--gold); }
+.atlas-world h4 { margin: 0; font-family: var(--f-display); font-weight: 400; font-size: 16px; }
+.atlas-world .act { justify-self: start; margin-top: 4px; }
+.atlas-form { display: grid; gap: 8px; margin: 6px 0 14px; }
+#layerBtn.on { background: var(--gold); color: var(--gold-ink); border-color: var(--gold); }
+#resLegend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+#resLegend i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6); }
+
+/* ---------- history before you arrive ---------- */
+#prehist { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); width: min(460px, calc(100% - 32px)); padding: 12px 14px 10px; z-index: 12; }
+#prehist[hidden] { display: none; }
+.ph-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+#phYear { font-size: 13px; font-weight: 600; }
+.ph-bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.ph-bar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width 0.25s linear; }
+#phLog { list-style: none; margin: 10px 0 8px; padding: 0; display: grid; gap: 4px; min-height: 92px; font-size: 12px; line-height: 1.4; }
+#phLog li { display: grid; grid-template-columns: 58px 1fr; gap: 8px; color: var(--ink); }
+#phLog li .y { font-family: var(--f-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.ph-foot { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 11px; }
+
+/* relations and the trade board */
+.relrow { padding: 6px 0; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+.relrow:first-of-type { border-top: 0; }
+.relhead { display: flex; align-items: center; gap: 8px; }
+.relhead .op { min-width: 34px; text-align: right; font-size: 12.5px; }
+.opbar { position: relative; flex: 1; height: 5px; border-radius: 3px; background: var(--ink-1); border: 1px solid var(--line); }
+.opbar::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--line-hi); }
+.opbar i { position: absolute; top: 0; bottom: 0; background: var(--muted); border-radius: 2px; }
+.relwhy { margin: 0; font-size: 12px; }
+table.board { width: 100%; border-collapse: collapse; margin: 4px 0 10px; font-size: 13px; }
+table.board th { text-align: left; font-weight: 400; color: var(--muted); padding: 3px 6px; border-bottom: 1px solid var(--line); }
+table.board td { padding: 3px 6px; border-bottom: 1px solid var(--line); }
+ul.deals { margin: 4px 0 10px; padding-left: 18px; font-family: var(--f-display); }
+ul.deals li { margin: 3px 0; }
 </style>
 
 <div id="app">
@@ -538,6 +693,7 @@ body { font-size: 13.5px; }
       <button data-s="30" title="Speed 4 (key 4)">30×</button>
       <button data-s="100" title="Speed 5 (key 5)">100×</button>
     </div>
+    <button id="layerBtn" class="nav" aria-pressed="false" title="Show the tunnels and caverns underground. Press again to go a level deeper (U)">Underground<span class="k">U</span></button>
     <select id="mapmode" aria-label="Map view" title="Map view (M)">
       <option value="terrain">Terrain</option>
       <option value="political">Realms</option>
@@ -545,6 +701,7 @@ body { font-size: 13.5px; }
       <option value="species">Peoples</option>
       <option value="faith">Faiths</option>
       <option value="pop">Density</option>
+      <option value="resources">Resources</option>
     </select>
     <div id="navs">
       <button class="nav" data-panel="chronicle">Chronicle<span class="k">C</span></button>
@@ -552,17 +709,26 @@ body { font-size: 13.5px; }
       <button class="nav" data-panel="lineage">Lineage<span class="k">L</span></button>
       <button class="nav" data-panel="news">News<span class="k">N</span></button>
       <button class="nav" data-panel="family">Ancestry<span class="k">Y</span></button>
+      <button class="nav" data-panel="atlas">Atlas<span class="k">O</span></button>
+      <button class="nav" data-panel="market">Trade board<span class="k">B</span></button>
       <button class="nav navgold" data-panel="laws">World Rules<span class="k">K</span></button>
       <button class="nav" data-panel="new">New World</button>
     </div>
   </div>
 
   <section id="board" class="glass" aria-label="Greatest realms">
-    <header><h2>Greatest Realms</h2><button id="boardToggle">Hide</button></header>
+    <header><h2>Greatest realms</h2><button id="boardToggle">Hide</button></header>
     <div id="boardList"></div>
   </section>
 
   <aside id="insp" class="glass" hidden></aside>
+  <div id="resLegend" class="glass" hidden aria-label="Resource legend"></div>
+  <div id="prehist" class="glass" hidden role="status" aria-live="polite">
+    <div class="ph-head"><span class="label">Writing history</span><span class="mono" id="phYear"></span></div>
+    <div class="ph-bar" aria-hidden="true"><i id="phFill"></i></div>
+    <ol id="phLog"></ol>
+    <div class="ph-foot"><span class="mono" id="phRate"></span><button class="act" id="phStop">Stop here</button></div>
+  </div>
   <div id="toasts" aria-live="polite"></div>
   <div id="note" class="glass"></div>
   <div id="hover" class="glass"></div>
@@ -588,13 +754,14 @@ body { font-size: 13.5px; }
     <div class="tcard glass">
       <h1 class="tlogo">YAN BOX</h1>
       <p class="ttag">Shape a world. Seed its peoples. Watch ten thousand years of empires, faiths, wars and evolution unfold.</p>
-      <p class="tsub">13 ages · 54 discoveries · 10 peoples and every species they become</p>
+      <p class="tsub">Thirteen ages, fifty-four discoveries, and ten peoples with every species they become.</p>
       <div class="form">
         <div class="frow"><span class="label">World shape</span><div class="seg" id="fType"></div></div>
         <div class="frow"><span class="label">World size</span><div class="seg" id="fSize"></div></div>
         <div class="frow"><span class="label">Begin with</span><div class="seg" id="fStart"></div></div>
         <div class="frow" id="fSpRow" hidden><span class="label">Their people</span><div class="seg" id="fSpecies"></div></div>
         <p class="tnote" id="fStartNote"></p>
+        <div class="frow"><span class="label">History before you arrive</span><div class="seg" id="fHist"></div></div>
         <div class="inline">
           <label class="check">Seed <input type="text" id="fSeed" inputmode="numeric" aria-label="World seed"></label>
         </div>
@@ -650,8 +817,15 @@ body { font-size: 13.5px; }
 <script src="js/minds.js"></script>
 <script src="js/society.js"></script>
 <script src="js/stories.js"></script>
+<script src="js/justice.js"></script>
+<script src="js/economy.js"></script>
+<script src="js/diplomacy.js"></script>
+<script src="js/federation.js"></script>
+<script src="js/under.js"></script>
+<script src="js/worlds.js"></script>
 <script src="js/fx.js"></script>
 <script src="js/powers.js"></script>
+<script src="js/sim.js"></script>
 <script src="js/render.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/ui2.js"></script>

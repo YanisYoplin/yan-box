@@ -15,7 +15,9 @@ function killUnit(u) {
   if (u.dead) return;
   u.dead = true;
   G.uMap.delete(u.id);
-  if (u.kind === 'caravan' || (u.kind === 'ship' && u.purpose === 'trade')) { const k = G.kMap.get(u.kid); if (k) k.tradeOut = Math.max(0, (k.tradeOut || 0) - 1); }
+  if (u.fed) { if (G.fed) G.fed.out = Math.max(0, G.fed.out - 1); }
+  else if (u.kind === 'caravan' && u.home) { const k = G.kMap.get(u.kid); if (k) k.haulsOut = Math.max(0, (k.haulsOut || 0) - 1); }
+  else if (u.kind === 'caravan' || (u.kind === 'ship' && u.purpose === 'trade')) { const k = G.kMap.get(u.kid); if (k) k.tradeOut = Math.max(0, (k.tradeOut || 0) - 1); }
   if (u.kind === 'ship' && u.gid) {
     const g = G.groups.get(u.gid);
     if (g && g.ship === u.id) { for (const id of g.members) { const m = G.uMap.get(id); if (m) killPerson(m, 'lost at sea'); } G.groups.delete(g.id); }
@@ -143,7 +145,7 @@ function bury(p) {
 }
 const JOB_LINE = {
   gatherer: 'Spent their days gathering food in the wilds.', farmer: 'Took up farming.', hunter: 'Became a hunter.', fisher: 'Became a fisher.',
-  woodcutter: 'Picked up an axe and became a woodcutter.', miner: 'Went to work in the mines.', builder: 'Learned to build.', warrior: 'Took up arms as a warrior.',
+  woodcutter: 'Picked up an axe and became a woodcutter.', artisan: 'Took a bench in the workshop and became an artisan.', miner: 'Went to work in the mines.', builder: 'Learned to build.', warrior: 'Took up arms as a warrior.',
   scholar: 'Turned to scholarship.', priest: 'Joined the priesthood.', merchant: 'Became a merchant.', elder: 'Grew old and set down their tools.'
 };
 
@@ -199,6 +201,18 @@ function recalcStats(p) {
   if (!p.lifeBase) p.lifeBase = rand(46, 70);
   p.life = p.lifeBase * Math.pow(lon, 0.7) * tmul(p, 'life') * (G && G.laws ? (G.laws.lifespan || 1) : 1);
 }
+// Every field a villager can ever get, filled in at birth in this fixed order so that all villagers
+// share one object shape. Without this, each life adds fields in a different order, V8 sees hundreds
+// of shapes, and every property read in the hot loops takes the slow path (about 3x slower overall).
+// Fields start as undefined, so checks like `if (p.quest)` or `p.coins || 0` behave as before.
+// When you add a new person field, add it here too.
+const PERSON_FIELDS = ('id px py dead hpMax hp atk arm rng spd dodge lifeBase life pers hobby likes dislikes drink mind mems mood skill coins arts '
+  + 'rel know tprog pref needs said orient esteem homeEnv lastJobLine exped trip plow married weds pet foes hobbyY mentor drinkY wantJob nick '
+  + 'notable widow evDone affair helped rival brawls students fleeT books migrateTo caughtPlague diedY cause lastHome nearDeath sulk crimes '
+  + 'guardian plot killList firstHunt hermit exile exileFrom debt great quest berserk killedBy healer healerT immuneT reborn title fresh '
+  + 'jailT jailS jailKind outlaw crafted deep z yrT').split(' ');
+// generated as plain `p.field = undefined` statements: adding many fields through p[key] would push V8 into slow dictionary mode
+const initPersonFields = new Function('p', PERSON_FIELDS.map(f => `p.${f} = undefined;`).join('\n'));
 function spawnPerson(o) {
   const L = G.lineages[o.lin]; const lang = L ? L.base : 'ashkin';
   const age = o.age || 0;
@@ -208,6 +222,7 @@ function spawnPerson(o) {
     job: age < 13 ? 'child' : 'gatherer', story: [], gkids: 0, st: 'idle', t: randi(0, 8), traits: [], kills: 0, kids: 0,
     mom: o.mom || 0, dad: o.dad || 0, lover: 0, friend: 0, grp: 0, cd: 0, wpn: null, armr: null, fav: false, mv: false, foe: 0, ox: 0, oy: 0
   };
+  initPersonFields(p);
   p.name = personName(L, p.fem, lang);
   const parents = [G.uMap.get(p.mom), G.uMap.get(p.dad)].filter(Boolean);
   for (const par of parents) for (const t of par.traits) if (!(PTRAITS[t] && PTRAITS[t].earned) && chance(0.4 * (G.laws.inherit === undefined ? 1 : G.laws.inherit))) addTrait(p, t);
@@ -304,7 +319,7 @@ function setJob(p, job) {
   }
   p.job = job;
   const k = G.kMap.get(p.kid); const era = k ? k.era : 0;
-  if (job === 'warrior') { if (!p.wpn || p.wpn.era < era) equip(p, era, true); }
+  if (job === 'warrior') { if (!p.wpn || p.wpn.era < era || !p.armr) armFromStock(p, G.sMap.get(p.sid), k); }
   else if (job === 'hunter') { if (!p.wpn) equip(p, Math.min(era, 3), false); }
   else { if (p.wpn && !p.wpn.keep) { p.wpn = null; p.armr = null; } recalcStats(p); }
 }
@@ -527,7 +542,11 @@ function captureSettlement(g, ms, t, k) {
   if (old) { const wo = (old.warLog || []).find(w => w.enemy === k.id && !w.y1); if (wo) wo.lost++; }
   annal(k, 'capture', `Captured ${who(t)}${old ? ' from ' + kName(old) : ''}${wasCap ? ', sacking its capital' : ''}.`);
   if (old) annal(old, 'loss', `Lost ${who(t)} to ${kName(k)}${wasCap ? ' — the capital itself' : ''}.`);
+  const weak = old && !old.outlaw && kPower(old) < kPower(k) * 0.5;
   transferSettlement(t, k);
+  // the world judges conquest of the weak, and wiping out a realm most of all
+  if (old && !old.alive && !old.outlaw) addInfamy(k, 8, `for destroying ${kName(old)}`);
+  else if (weak) addInfamy(k, 3, `for preying on weaker realms like ${kName(old)}`);
   const home = G.sMap.get(g.from);
   const sameLand = home && G.landId[idx(home.x, home.y)] === G.landId[idx(t.x, t.y)];
   for (const m of ms) {
@@ -552,12 +571,13 @@ function spawnAirliner(k) {
 function launchNuke(src, k, tgt) {
   const ek = G.kMap.get(tgt.kid);
   G.stats.nukes++;
+  addInfamy(k, 40, 'for using atomic weapons');
   logEvent('war', `☢️ ${kSpan(k)} launched an atomic weapon at ${sName(tgt)}${ek ? ' of ' + kSpan(ek) : ''}!`, tgt.x, tgt.y, true);
   const d = dist(src.x, src.y, tgt.x, tgt.y);
   return addUnit({ kind: 'missile', kid: k.id, x: src.x + 0.5, y: src.y + 0.5, x0: src.x + 0.5, y0: src.y + 0.5, x1: tgt.x + 0.5, y1: tgt.y + 0.5, t: 0, dur: Math.round(10 + d / 6) });
 }
 function spawnTrade(k) {
-  if ((k.tradeOut || 0) >= 2 || G.units.length > 7000) return;
+  if ((k.tradeOut || 0) >= Math.min(4, 1 + k.trade.size) || G.units.length > 7000) return;
   const o = G.kMap.get(pick([...k.trade])); if (!o || !o.alive) return;
   let best = null, bd = 1e9;
   for (const a of k.sids) for (const b of o.sids) {
@@ -570,14 +590,14 @@ function spawnTrade(k) {
     const path = astar(idx(A.x, A.y), idx(B.x, B.y), walkCost, 9000);
     if (!path) return;
     k.tradeOut = (k.tradeOut || 0) + 1;
-    addUnit({ kind: 'caravan', kid: k.id, era: k.era, x: A.x + 0.5, y: A.y + 0.5, path, pi: 0, to: o.id, from: A.id, dest: B.id });
+    loadCargo(addUnit({ kind: 'caravan', kid: k.id, era: k.era, x: A.x + 0.5, y: A.y + 0.5, path, pi: 0, to: o.id, from: A.id, dest: B.id, cargo: null, cargoN: 0 }), A, B);
   } else if (A.coastal && B.coastal && hasTech(k, 'Sailing')) {
     const src = coastWater(A.x, A.y, 4), dst = coastWater(B.x, B.y, 4);
     if (src < 0 || dst < 0 || G.seaId[src] !== G.seaId[dst]) return;
     const path = astar(src, dst, sailCost, 40000); if (!path) return;
     k.tradeOut = (k.tradeOut || 0) + 1;
     const [x, y] = tilePos(src);
-    addUnit({ kind: 'ship', purpose: 'trade', kid: k.id, era: k.era, x, y, path, pi: 0, to: o.id, from: A.id, dest: B.id });
+    loadCargo(addUnit({ kind: 'ship', purpose: 'trade', kid: k.id, era: k.era, x, y, path, pi: 0, to: o.id, from: A.id, dest: B.id, cargo: null, cargoN: 0 }), A, B);
   }
 }
 function spawnRocket(cap, k) { G.sats = Math.min(60, (G.sats || 0) + 1); if (typeof fxRocket === 'function') fxRocket(cap.x + 0.5, cap.y + 0.5, k.era); }
@@ -892,7 +912,7 @@ function workSpot(u, s, k) {
       }
       break;
     case 'fisher': i = findTileFor(s, j => G.bType[j] === BT.DOCK || seaAdjacent(j), lim); break;
-    case 'woodcutter': i = findTileFor(s, j => BIOMES[G.tile[j]].tree && !G.bType[j], lim); break;
+    case 'woodcutter': i = findTileFor(s, j => (G.timber ? G.timber[j] > 20 : BIOMES[G.tile[j]].tree) && !G.bType[j], lim); break;
     case 'miner': i = findTileFor(s, j => G.bType[j] === BT.MINE || isHillTile(j), lim); break;
     case 'scholar': case 'merchant': case 'leader': i = idx(s.x, s.y); break;
     case 'priest': i = findTileFor(s, j => G.bType[j] === BT.TEMPLE && G.bOwn[j] === s.id, near); if (i < 0) i = idx(s.x, s.y); break;
@@ -906,20 +926,23 @@ function produce(u, s, k) {
   const dur = clamp((G.tick - (u.trip || G.tick)) / TPY, 0.1, 2);
   u.trip = G.tick;
   const fresh = FIRST_JOB[u.job] && !knows(u, 'job:' + u.job);
-  const em = (1 + k.era * 0.14) * skillMult(u) * traitJobMult(u) * (u.mood < -45 ? 0.7 : u.mood > 40 ? 1.1 : 1) * (fresh ? 0.6 : 1);
+  const em = (1 + k.era * 0.14) * skillMult(u) * traitJobMult(u) * (u.mood < -45 ? 0.7 : u.mood > 40 ? 1.1 : 1) * (fresh ? 0.6 : 1) * toolBonus(s);
   if (fresh) jobLesson(u);
   gainSkill(u, u.job, dur);
   prefer(u, u.job, 0.04 * (u.mood > 20 ? 2 : u.mood < -30 ? -1 : 1) + (traitJobMult(u) > 1 ? 0.05 : 0));
   const i = uTile(u);
   switch (u.job) {
     case 'farmer':
-      if (u.plow && i >= 0 && !G.farm[i] && !G.bType[i] && !isWaterT(G.tile[i])) { G.farm[i] = 1; s.farms++; markDirtyTile(i); }
+      if (u.plow && i >= 0 && !G.farm[i] && !G.bType[i] && !isWaterT(G.tile[i])) { if (G.timber && G.timber[i]) { s.wood += G.timber[i] / 25; clearForest(i); } G.farm[i] = 1; s.farms++; markDirtyTile(i); }
       s.foodS += dur * 8.5 * em * (i >= 0 && G.farm[i] ? 1.5 : 0.8) * (s.blightT > 0 ? 0.5 : 1); break;
-    case 'gatherer': s.foodS += dur * 6 * em * clamp(i >= 0 ? BIOMES[G.tile[i]].food + (G.river[i] ? 0.4 : 0) : 0.5, 0.4, 1.4); s.wood += dur * 0.4; break;
+    case 'gatherer': s.foodS += dur * 6 * em * clamp(i >= 0 ? BIOMES[G.tile[i]].food + (G.river[i] ? 0.4 : 0) : 0.5, 0.4, 1.4); s.wood += dur * 0.4; s.stone += dur * 0.25; break;
     case 'hunter': s.foodS += dur * 6.5 * em; break;
     case 'fisher': s.foodS += dur * 7.5 * em * (hasTech(k, 'Sailing') ? 1.3 : 1) * (linMut(u, 'gills') ? 1.6 : 1); break;
-    case 'woodcutter': s.wood += dur * 2.2 * em; break;
-    case 'miner': s.stone += dur * 1.6 * em; break;
+    case 'woodcutter': s.wood += harvestWood(u, s, i, dur * 2.2 * em); break;
+    case 'miner':
+      if (u.z < 0) { underWork(u, s, k, dur * em); break; }
+      s.stone += dur * 1.6 * em * (i >= 0 && isRockyT(G.tile[i]) ? 1 : 0.35); mineDeposit(u, s, k, i, dur * em); break;
+    case 'artisan': craft(u, s, k, dur * em); break;
     case 'scholar': k.sci = (k.sci || 0) + dur * 1.6 * (u.traits.indexOf('bright') >= 0 ? 1.5 : u.traits.indexOf('dull') >= 0 ? 0.6 : 1) * s.genes.int; break;
     case 'priest': s.faith = (s.faith || 0) + dur; break;
     case 'merchant': s.gold += dur * (1 + k.trade.size * 0.5); break;
@@ -933,6 +956,9 @@ function produce(u, s, k) {
 function updPerson(u) {
   if (u.cd > 0) u.cd--;
   if (u.st === 'aboard') return;
+  if (u.jailT) { u.st = 'jail'; return; }
+  // anything but a working shift brings a miner back up the shaft
+  if (u.z < 0 && u.st !== 'work') { const hs = G.sMap.get(u.sid); if (hs) ascend(u, hs); else { u.z = 0; u.deep = false; } }
   if (u.age % 12 === 0) strandedCheck(u);
   if (u.berserk > 0 && u.st !== 'fight' && u.berserk > 1) u.st = 'fight';
   if (u.berserk > 0 && --u.berserk <= 0) { u.berserk = 0; u.st = 'idle'; story(u, '😮‍💨', 'Came to their senses, surrounded by broken furniture. Apologized to everyone.'); remember(u, -10, 'What happened? Why is everyone staring? Why am I holding a goose?'); }
@@ -986,7 +1012,12 @@ function updPerson(u) {
   // defend home
   if (s.alarm > 0 && u.age % 3 === 0) {
     const fighter = u.job === 'warrior' || u.job === 'leader' && u.traits.indexOf('cowardly') < 0 || u.traits.indexOf('brave') >= 0 || (s.militia && isAdult(u) && chance(0.4));
-    if (fighter) { const e = nearestEnemy(u, 9); if (e) { u.st = 'fight'; u.foe = e.id; u.mv = false; return; } }
+    if (fighter) {
+      // the town's alarm already found the nearest threat; scanning a crowded town for every defender is costly
+      const th = s.threat ? G.uMap.get(s.threat) : null;
+      const e = th && !th.dead && (th.x - u.x) ** 2 + (th.y - u.y) ** 2 < 81 && isEnemy(u, th) ? th : (u.age + u.id) % 12 === 0 ? nearestEnemy(u, 9) : null;
+      if (e) { u.st = 'fight'; u.foe = e.id; u.mv = false; return; }
+    }
     else if (dist(u.x, u.y, s.x + 0.5, s.y + 0.5) > 1.5 && (s.threat && G.uMap.get(s.threat) && dist(u.x, u.y, G.uMap.get(s.threat).x, G.uMap.get(s.threat).y) < 5)) { u.st = 'flee'; u.fleeT = 15; u.ox = rand(-0.8, 0.8); u.oy = rand(-0.8, 0.8); return; }
   }
   if (u.mv) {
@@ -1004,8 +1035,8 @@ function updPerson(u) {
   if (u.t > 0) { u.t--; return; }
   const k = G.kMap.get(s.kid); if (!k) return;
   if (u.sulk > 0 && u.job !== 'child') { goTo(u, s.x + 0.5 + rand(-1.5, 1.5), s.y + 0.5 + rand(-1.5, 1.5), 'stroll'); u.t = randi(8, 20); return; }
-  if (u.st === 'go') { u.st = 'work'; u.t = randi(5, 12); return; }
-  if (u.st === 'work') { produce(u, s, k); const h = homeSpot(s); goTo(u, h[0] + rand(-0.3, 0.3), h[1] + rand(-0.3, 0.3), 'back'); return; }
+  if (u.st === 'go') { u.st = 'work'; u.t = randi(5, 12); if (u.deep) descend(u, s); return; }
+  if (u.st === 'work') { produce(u, s, k); if (u.z < 0) ascend(u, s); const h = homeSpot(s); goTo(u, h[0] + rand(-0.3, 0.3), h[1] + rand(-0.3, 0.3), 'back'); return; }
   if (u.st === 'hunt') {
     const f = G.uMap.get(u.foe);
     if (!f || f.dead) { u.st = 'idle'; u.foe = 0; return; }
@@ -1110,18 +1141,21 @@ function updateUnits() {
 function updShip(u) {
   if (u.purpose === 'war') { updWarship(u); return; }
   if (u.purpose === 'trade') {
-    if (followPath(u, 0.34 * (u.era >= 7 ? 1.6 : 1))) { tradeArrive(u); killUnit(u); }
+    if (followPath(u, 0.34 * (u.era >= 7 ? 1.6 : 1))) { if (u.fed ? fedArrive(u) : (tradeArrive(u), false)) return; killUnit(u); }
   }
   // fleets & colony ships are moved by their group
 }
 function tradeArrive(u) {
+  if (u.home) { unloadCargo(u); return; }
   const k = G.kMap.get(u.kid), o = G.kMap.get(u.to);
   if (k) k.sci = (k.sci || 0) + 4 + k.era;
   if (o) o.sci = (o.sci || 0) + 4 + o.era;
   const A = G.sMap.get(u.from), B = G.sMap.get(u.dest);
   if (A) A.gold += 3; if (B) B.gold += 3;
+  unloadCargo(u);
 }
-function updCaravan(u) { if (followPath(u, terrainSpeed(u, 0.22))) { tradeArrive(u); killUnit(u); } }
+// the Federation's caravans are merchant convoys, faster than a realm's own
+function updCaravan(u) { if (followPath(u, terrainSpeed(u, u.fed ? 0.4 : 0.22))) { if (u.fed ? fedArrive(u) : (tradeArrive(u), false)) return; killUnit(u); } }
 function updPlane(u) {
   const sp = u.era >= 10 ? 1.4 : 0.9;
   if (moveToward(u, u.tx, u.ty, sp)) {

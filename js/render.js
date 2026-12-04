@@ -13,7 +13,7 @@ const R = {
   terrain: null, tctx: null, pol: null, pctx: null, polImg: null, infra: null, ictx: null,
   bld: null, bctx: null, lit: null, lctx: null,
   sprites: new Map(), glows: new Map(), mode: 'terrain', clouds: [], dayT: 18, alpha: 0,
-  mouse: { x: -1, y: -1, wx: 0, wy: 0, in: false }, lastPol: 0, lastInfra: 0, sel: null, time: 0, brush: 3, tool: 'inspect'
+  layer: 'surface', ugLv: 0, mouse: { x: -1, y: -1, wx: 0, wy: 0, in: false }, lastPol: 0, lastInfra: 0, sel: null, time: 0, brush: 3, tool: 'inspect'
 };
 const WATER_LUT = [];
 (function () {
@@ -49,12 +49,126 @@ function rendererNewWorld() {
   R.bctx = R.bld.getContext('2d');
   R.lit = document.createElement('canvas'); R.lit.width = W * BPX; R.lit.height = H * BPX;
   R.lctx = R.lit.getContext('2d');
+  R.ug = document.createElement('canvas'); R.ug.width = W * UPX; R.ug.height = H * UPX;
+  R.ugctx = R.ug.getContext('2d'); R.ugImg = R.ugctx.createImageData(W * UPX, H * UPX); R.ugLast = 0;
+  if (G.ug) G.ugDirty = true;
   R.sprites.clear();
   fitCamera();
   makeClouds();
   renderTerrainRegion(0, 0, W, H);
   G.tDirty.clear();
 }
+/* ---------- gates to other worlds ---------- */
+function drawGates(ctx, v) {
+  if (typeof gatesHere !== 'function') return;
+  const { ox, oy, z } = v;
+  for (const g of gatesHere()) {
+    const e = gateEnd(g, G.worldId), far = atlasWorld(gateFar(g, G.worldId).w);
+    const X = ox + (e.x + 0.5) * z, Y = oy + (e.y + 0.5) * z, r = Math.max(9, z * 1.2);
+    const glow = glowSprite('170,140,255');
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.7 + 0.2 * Math.sin(R.time * 2);
+    ctx.drawImage(glow, X - r * 2.2, Y - r * 2.2, r * 4.4, r * 4.4);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    ctx.lineWidth = Math.max(2, z * 0.16);
+    for (let n = 0; n < 3; n++) {
+      ctx.strokeStyle = n === 0 ? '#e8dcff' : n === 1 ? '#9f7dff' : '#5f9dff';
+      const a0 = R.time * (1.2 + n * 0.5) + n * 2;
+      ctx.beginPath(); ctx.ellipse(X, Y, r * (1 - n * 0.18), r * 0.62 * (1 - n * 0.18), 0, a0, a0 + Math.PI * 1.4); ctx.stroke();
+    }
+    if (z >= 4 && far) {
+      ctx.font = `600 ${Math.max(10, Math.min(13, z * 0.9))}px ${getComputedStyle(document.body).getPropertyValue('--f-body') || 'sans-serif'}`;
+      ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(232,220,255,0.92)';
+      ctx.fillText(`Gate to ${far.name}`, X, Y - r - 4);
+    }
+  }
+}
+
+/* ---------- the underground view ---------- */
+const UPX = 2;   // underground image px per tile
+function viewRect(ox, oy, z) {
+  return { ox, oy, z, vx0: Math.max(0, Math.floor(-ox / z) - 2), vy0: Math.max(0, Math.floor(-oy / z) - 2),
+    vx1: Math.min(G.W - 1, Math.ceil((R.w - ox) / z) + 2), vy1: Math.min(G.H - 1, Math.ceil((R.h - oy) / z) + 3) };
+}
+// one pass over the level of rock being viewed (R.ugLv) into a small image; redrawn only when tunnels change
+function renderUnderImage() {
+  const W = G.W, H = G.H, img = R.ugImg, d = img.data, PW = W * UPX;
+  const l = G.ugLv ? clamp(R.ugLv, 0, G.ugLv.length - 1) : 0, A = G.ugLv ? G.ugLv[l] : { ug: G.ug, seen: G.ugSeen, own: G.ugOwn, dep: G.ugDep };
+  // deeper rock is darker and warmer
+  const dk = l * 7;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, t = A.ug[i], seen = A.seen[i], st = G.tile[i];
+    let c;
+    const own = A.own[i] >= 0 ? G.sMap.get(A.own[i]) : null, ok = own ? G.kMap.get(own.kid) : null;
+    if (t === UG.TUNNEL) c = ok ? mixC([176, 140, 96], ok.rgb, 0.16) : [96, 84, 70];
+    else if (t === UG.CAVE) c = seen ? (ok ? mixC([104, 92, 80], ok.rgb, 0.1) : [96, 84, 74]) : [50, 45, 43];
+    else if (t === UG.WATER) c = seen ? [34, 78, 104] : [36, 42, 52];
+    else if (t === UG.MAGMA) c = seen ? [196, 72, 24] : [74, 36, 26];
+    else if (isSeaT(st)) c = [9, 13, 22];
+    else c = l ? [44 - dk + l * 4, 36 - dk, 33 - dk] : st === T.PEAK || st === T.MOUNTAIN ? [60, 54, 52] : st === T.HILLS ? [52, 46, 43] : [42, 37, 34];
+    for (let py = 0; py < UPX; py++) for (let px = 0; px < UPX; px++) {
+      const n = (hash2(x * UPX + px, y * UPX + py, 7) - 0.5) * (t === UG.TUNNEL ? 10 : 14);
+      const o = ((y * UPX + py) * PW + x * UPX + px) * 4;
+      d[o] = clamp(c[0] + n, 0, 255); d[o + 1] = clamp(c[1] + n, 0, 255); d[o + 2] = clamp(c[2] + n, 0, 255); d[o + 3] = 255;
+    }
+    // a seam the miners can see shows its colour in the rock
+    const dep = A.dep[i];
+    if (dep && seen) { const rgb = hexToRgb(DEPOSITS[dep].col), o = (y * UPX * PW + x * UPX) * 4; d[o] = rgb[0]; d[o + 1] = rgb[1]; d[o + 2] = rgb[2]; }
+  }
+  R.ugctx.putImageData(img, 0, 0);
+  G.ugDirty = false; R.ugLast = R.time;
+}
+const UGB_COL = [null, '#e9c890', '#ff8a3a', '#c8a060', '#b79cff'];
+function drawUnderground(ctx, v) {
+  if (!G.ug) return;
+  if (G.ugDirty && R.time - (R.ugLast || 0) > 0.4) renderUnderImage();
+  const { ox, oy, z } = v;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(R.ug, ox, oy, G.W * z, G.H * z);
+  ctx.imageSmoothingEnabled = true;
+  // the surface above, barely visible, so you can find your way
+  ctx.globalAlpha = 0.1; ctx.drawImage(R.terrain, ox, oy, G.W * z, G.H * z); ctx.globalAlpha = 1;
+  // shafts, rooms and the people working below; on the deeper levels, the shafts that come down from above
+  const l = R.ugLv;
+  for (const s of G.settlements) {
+    if (!s.ugLv) continue;
+    const st = s.ugLv[l]; if (!st || !st.list.length) continue;
+    const sh = l ? st.entry : s.shaft;
+    if (sh >= 0) {
+      const X = ox + (sh % G.W + 0.5) * z, Y = oy + (((sh / G.W) | 0) + 0.5) * z;
+      ctx.strokeStyle = 'rgba(255,224,160,0.9)'; ctx.lineWidth = Math.max(1, z * 0.12);
+      ctx.beginPath(); ctx.arc(X, Y, Math.max(2, z * 0.38), 0, TAU); ctx.stroke();
+    }
+    // the next level's shaft mouth, seen from above
+    const dn = s.ugLv[l + 1];
+    if (dn && dn.entry >= 0) {
+      const X = ox + (dn.entry % G.W + 0.5) * z, Y = oy + (((dn.entry / G.W) | 0) + 0.5) * z;
+      ctx.fillStyle = 'rgba(10,8,6,0.9)'; ctx.strokeStyle = 'rgba(255,224,160,0.7)'; ctx.lineWidth = Math.max(1, z * 0.08);
+      ctx.beginPath(); ctx.arc(X, Y, Math.max(1.5, z * 0.28), 0, TAU); ctx.fill(); ctx.stroke();
+    }
+    if (z < 3 || l) continue;
+    for (const i of st.list) {
+      const b = G.ugB[i]; if (!b) continue;
+      const X = ox + (i % G.W) * z, Y = oy + ((i / G.W) | 0) * z;
+      ctx.fillStyle = UGB_COL[b];
+      if (b === UGB.HALL) { ctx.fillRect(X + z * 0.2, Y + z * 0.35, z * 0.6, z * 0.5); ctx.beginPath(); ctx.arc(X + z * 0.5, Y + z * 0.35, z * 0.3, Math.PI, 0); ctx.fill(); }
+      else { ctx.beginPath(); ctx.arc(X + z * 0.5, Y + z * 0.5, z * 0.3, 0, TAU); ctx.fill(); }
+    }
+  }
+  const a = R.alpha;
+  for (const u of G.units) {
+    if (u.dead || u.z !== -1 - l) continue;
+    const ux = u.px + (u.x - u.px) * a, uy = u.py + (u.y - u.py) * a;
+    if (ux < v.vx0 - 2 || ux > v.vx1 + 2 || uy < v.vy0 - 2 || uy > v.vy1 + 2) continue;
+    const X = ox + ux * z, Y = oy + uy * z;
+    const g = glowSprite('255,190,110'), r = Math.max(4, z * 0.9);
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.5;
+    ctx.drawImage(g, X - r, Y - r, r * 2, r * 2);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    if (z >= 6) drawPerson(ctx, u, X, Y, z, z < 4.5);
+    else { ctx.fillStyle = '#ffe2b0'; ctx.fillRect(X - 1, Y - 1, 2, 2); }
+  }
+}
+
 /* ---------- cached building & light layers (rebuilt per 16x16 chunk) ---------- */
 function markBldDirty(i) {
   if (!G || !G.bDirty) return;
@@ -283,13 +397,14 @@ function overlayColor(i) {
 }
 function overlayKey(i) {
   const sid = G.ownS[i]; if (sid < 0) return -1;
-  if (R.mode === 'terrain' || R.mode === 'political' || R.mode === 'era') return G.ownK[i];
+  if (R.mode === 'terrain' || R.mode === 'resources' || R.mode === 'political' || R.mode === 'era') return G.ownK[i];
   return sid;
 }
 function renderPolitical() {
   const W = G.W, H = G.H, img = R.polImg, d = img.data;
   d.fill(0);
-  const fillA = R.mode === 'terrain' ? 46 : 140, edgeA = R.mode === 'terrain' ? 200 : 235;
+  const soft = R.mode === 'terrain' || R.mode === 'resources';
+  const fillA = soft ? 46 : 140, edgeA = soft ? 200 : 235;
   const PW = W * PS;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x;
@@ -789,20 +904,27 @@ function drawWorld(dt) {
   ctx.translate(sx, sy);
   const ox = R.w / 2 - cam.x * z, oy = R.h / 2 - cam.y * z;
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  if (R.layer === 'under') {
+    const view = viewRect(ox, oy, z);
+    drawUnderground(ctx, view); drawLabels(ctx, view); drawCursor(ctx, view);
+    ctx.restore();
+    return;
+  }
   ctx.drawImage(R.terrain, ox, oy, G.W * z, G.H * z);
   const vx0 = Math.max(0, Math.floor(-ox / z) - 2), vy0 = Math.max(0, Math.floor(-oy / z) - 2);
   const vx1 = Math.min(G.W - 1, Math.ceil((R.w - ox) / z) + 2), vy1 = Math.min(G.H - 1, Math.ceil((R.h - oy) / z) + 3);
   const view = { ox, oy, z, vx0, vy0, vx1, vy1 };
   drawLavaAndFire(ctx, view);
-  ctx.globalAlpha = R.mode === 'terrain' ? clamp(1.25 - z / 28, 0.4, 1) : 0.95;
+  ctx.globalAlpha = R.mode === 'terrain' || R.mode === 'resources' ? clamp(1.25 - z / 28, 0.4, 1) : 0.95;
   ctx.drawImage(R.pol, ox, oy, G.W * z, G.H * z);
   ctx.globalAlpha = 1;
   ctx.drawImage(R.infra, ox, oy, G.W * z, G.H * z);
   drawWalls(ctx, view);
-  if (z >= 7 && G.vein) drawVeins(ctx, view);
+  if (G.dep && (z >= 7 || R.mode === 'resources')) drawDeposits(ctx, view);
   if (z < DIRECT_Z) ctx.drawImage(R.bld, ox, oy, G.W * z, G.H * z);
   else drawBuildings(ctx, view);
   drawPlans(ctx, view);
+  drawGates(ctx, view);
   drawUnits(ctx, view, false);
   drawParticles(ctx, view, false);
   drawUnits(ctx, view, true);
@@ -817,18 +939,34 @@ function drawWorld(dt) {
   ctx.restore();
   if (FX.flash > 0) { ctx.fillStyle = `rgba(${FX.flashCol},${Math.min(1, FX.flash)})`; ctx.fillRect(0, 0, R.w, R.h); }
 }
-// gold veins glint in the rock when you zoom in close
-function drawVeins(ctx, v) {
+// ore seams glint in the rock when you zoom in close; the Resources view marks them at any zoom
+// and shades forests by how much timber is left in them
+function drawDeposits(ctx, v) {
   const { ox, oy, z } = v;
+  const res = R.mode === 'resources';
   for (let y = v.vy0; y <= v.vy1; y++) for (let x = v.vx0; x <= v.vx1; x++) {
-    const r = G.vein[y * G.W + x]; if (!r) continue;
+    const i = y * G.W + x;
     const X = ox + x * z, Y = oy + y * z;
-    for (let n = 0; n < r + 1; n++) {
-      const px = X + ((x * 7 + n * 13) % 10) / 10 * z * 0.8 + z * 0.1, py = Y + ((y * 11 + n * 5) % 10) / 10 * z * 0.8 + z * 0.1;
-      const tw = 0.6 + 0.4 * Math.sin(R.time * 3 + x + n);
-      ctx.fillStyle = `rgba(255,214,90,${0.55 + tw * 0.4})`;
+    if (res && G.timber && BIOMES[G.tile[i]].tree && G.timber[i] < 160) {
+      ctx.fillStyle = `rgba(120,84,40,${(1 - G.timber[i] / 160) * 0.55})`;
+      ctx.fillRect(X, Y, z + 0.5, z + 0.5);
+    }
+    const d = G.dep[i]; if (!d) continue;
+    const D = DEPOSITS[d];
+    if (res) {
+      const r = Math.max(1.6, z * 0.3);
+      ctx.fillStyle = D.col; ctx.strokeStyle = 'rgba(10,8,6,0.85)'; ctx.lineWidth = Math.max(1, z * 0.06);
+      ctx.beginPath(); ctx.arc(X + z / 2, Y + z / 2, r, 0, TAU); ctx.fill(); ctx.stroke();
+      continue;
+    }
+    const n = d === DEP.GOLD ? G.vein[i] + 1 : 2;
+    for (let k = 0; k < n; k++) {
+      const px = X + ((x * 7 + k * 13) % 10) / 10 * z * 0.8 + z * 0.1, py = Y + ((y * 11 + k * 5) % 10) / 10 * z * 0.8 + z * 0.1;
+      const tw = 0.6 + 0.4 * Math.sin(R.time * 3 + x + k);
+      ctx.globalAlpha = 0.55 + tw * 0.4; ctx.fillStyle = D.col;
       ctx.fillRect(px, py, Math.max(1.5, z * 0.09), Math.max(1.5, z * 0.09));
     }
+    ctx.globalAlpha = 1;
   }
 }
 function drawLavaAndFire(ctx, v) {
@@ -956,7 +1094,7 @@ function drawUnits(ctx, v, air) {
   const a = R.alpha;
   const tiny = z < 4.5;
   for (const u of G.units) {
-    if (u.dead || u.st === 'aboard') continue;
+    if (u.dead || u.st === 'aboard' || u.z < 0) continue;
     const fly = u.kind === 'plane' || u.kind === 'missile' || (u.kind === 'monster' && (u.type === 'dragon' || u.type === 'ufo')) || (u.kind === 'creature' && CREATURES[u.type].fly);
     if (fly !== air) continue;
     const ux = u.px + (u.x - u.px) * a, uy = u.py + (u.y - u.py) * a;
@@ -969,7 +1107,9 @@ function drawUnits(ctx, v, air) {
       case 'monster': drawMonster(ctx, u, X, Y, z); break;
       case 'caravan': {
         const k = G.kMap.get(u.kid);
-        if (tiny) { ctx.fillStyle = '#d8b878'; ctx.fillRect(X - 1, Y - 1, 2, 2); break; }
+        if (tiny) { ctx.fillStyle = u.fed ? FED_COL : '#d8b878'; ctx.fillRect(X - 1, Y - 1, 2, 2); break; }
+        // the Federation's convoys fly its pennant
+        if (u.fed) { ctx.fillStyle = '#3d3028'; ctx.fillRect(X + z * 0.12, Y - z * 0.62, z * 0.04, z * 0.5); ctx.fillStyle = FED_COL; ctx.fillRect(X + z * 0.16, Y - z * 0.62, z * 0.2, z * 0.12); }
         if ((k ? k.era : 0) >= 7) { ctx.fillStyle = k ? k.css : '#888'; ctx.fillRect(X - z * 0.25, Y - z * 0.14, z * 0.36, z * 0.22); ctx.fillStyle = '#ddd'; ctx.fillRect(X + z * 0.11, Y - z * 0.1, z * 0.12, z * 0.18); }
         else { ctx.fillStyle = '#8a6440'; ctx.fillRect(X - z * 0.2, Y - z * 0.14, z * 0.3, z * 0.18); ctx.fillStyle = '#efe7d4'; ctx.beginPath(); ctx.arc(X - z * 0.05, Y - z * 0.14, z * 0.15, Math.PI, 0); ctx.fill(); ctx.fillStyle = '#6b5440'; ctx.fillRect(X + z * 0.14, Y - z * 0.1, z * 0.16, z * 0.12); }
         break;
@@ -1028,8 +1168,8 @@ function personSprite2(body, head, kind, era, hair) {
 }
 const HAIR = ['#2b1d14', '#5a3a22', '#a8743a', '#d8b46a', '#1a1a1a', '#8a2e1c', '#c9c2b0', '#3d2a50', '#6a4a2a', '#e0c890'];
 // everyday clothes say what a villager does; a stripe of realm color says who they belong to
-const JOB_CLOTH = { farmer: '#6f8a3a', gatherer: '#8a6a3a', hunter: '#5e4430', fisher: '#36658a', woodcutter: '#8a4428', miner: '#5f6068', builder: '#b0702a', scholar: '#4e3a86', priest: '#e4dccb', merchant: '#a8822a', elder: '#77707e', child: '#c9b38c', settler: '#857555', nomad: '#857555' };
-const JOB_PROP = { farmer: 'hat', gatherer: 'basket', hunter: 'bow', fisher: 'rod', woodcutter: 'axe', miner: 'pick', builder: 'hammer', scholar: 'book', priest: 'staff', merchant: 'bag', elder: 'staff' };
+const JOB_CLOTH = { farmer: '#6f8a3a', gatherer: '#8a6a3a', hunter: '#5e4430', fisher: '#36658a', woodcutter: '#8a4428', miner: '#5f6068', builder: '#b0702a', artisan: '#9a5f8a', scholar: '#4e3a86', priest: '#e4dccb', merchant: '#a8822a', elder: '#77707e', child: '#c9b38c', settler: '#857555', nomad: '#857555' };
+const JOB_PROP = { farmer: 'hat', gatherer: 'basket', hunter: 'bow', fisher: 'rod', woodcutter: 'axe', miner: 'pick', builder: 'hammer', artisan: 'hammer', scholar: 'book', priest: 'staff', merchant: 'bag', elder: 'staff' };
 function personSprite3(cloth, sash, skin, shade, hair, kind, era, fem, prop) {
   return sprite(`R${cloth}|${sash}|${skin}|${shade}|${hair}|${kind}|${era}|${fem}|${prop}`, 12, 15, c => {
     // kind: 0 civilian, 1 warrior, 2 child, 3 elder, 4 leader
@@ -1069,6 +1209,7 @@ function personSprite3(cloth, sash, skin, shade, hair, kind, era, fem, prop) {
 }
 // is this villager resting indoors (and so not drawn or clickable)?
 function isIndoors(u) {
+  if (u.st === 'jail') return !(u.fav || (R.sel && R.sel.id === u.id));
   if (u.mv || !(u.st === 'idle' || u.st === 'back' || u.st === 'home') || u.t <= 0 || u.fav || (R.sel && R.sel.id === u.id)) return false;
   const i = uTile(u); if (i < 0) return false;
   const b = G.bType[i]; return b === BT.HOUSE || b === BT.TOWER || b === BT.CENTER;
@@ -1124,7 +1265,7 @@ function drawGroupBanners(ctx, v) {
     if (g.type === 'squad') ctx.fillRect(bx + z * 0.05, by, z * 0.38, z * 0.24);
     else { ctx.beginPath(); ctx.moveTo(bx + z * 0.05, by); ctx.lineTo(bx + z * 0.45, by + z * 0.12); ctx.lineTo(bx + z * 0.05, by + z * 0.24); ctx.fill(); }
     if (z >= 8) {
-      ctx.font = `600 ${Math.max(9, z * 0.38)}px "IBM Plex Mono", ui-monospace, monospace`;
+      ctx.font = `600 ${Math.max(9, z * 0.38)}px "Alegreya Sans", system-ui, sans-serif`;
       ctx.textAlign = 'left'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.fillStyle = '#fff';
       const t = (g.type === 'squad' ? '⚔ ' : '') + g.members.length;
       ctx.strokeText(t, bx + z * 0.5, by + z * 0.2); ctx.fillText(t, bx + z * 0.5, by + z * 0.2);
@@ -1251,7 +1392,7 @@ function drawCreature(ctx, u, X, Y, z, tiny) {
 function drawShip2(ctx, u, X, Y, z, tiny) {
   const k = G.kMap.get(u.kid);
   const era = u.era || 0;
-  const col = k ? k.css : '#999';
+  const col = u.fed ? FED_COL : k ? k.css : '#999';
   const g = u.gid ? G.groups.get(u.gid) : null;
   if (tiny) { ctx.fillStyle = g && g.purpose === 'invade' ? col : '#eee'; ctx.fillRect(X - 1.5, Y - 1, 3, 2); return; }
   const s = z * (g ? 0.75 : 0.6);
@@ -1273,7 +1414,7 @@ function drawShip2(ctx, u, X, Y, z, tiny) {
   }
   ctx.restore();
   if (g && z >= 8) {
-    ctx.font = `600 ${Math.max(9, z * 0.38)}px "IBM Plex Mono", ui-monospace, monospace`; ctx.textAlign = 'center';
+    ctx.font = `600 ${Math.max(9, z * 0.38)}px "Alegreya Sans", system-ui, sans-serif`; ctx.textAlign = 'center';
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.fillStyle = '#fff';
     const t = (g.purpose === 'invade' ? '⚔ ' : '⛵ ') + g.members.length;
     ctx.strokeText(t, X, Y + z * 0.7); ctx.fillText(t, X, Y + z * 0.7);
@@ -1333,7 +1474,9 @@ function drawUnitsLegacy(ctx, v, air) {
       case 'fleet': case 'ship': drawShip(ctx, u, X, Y, z, tiny); break;
       case 'caravan': {
         const k = G.kMap.get(u.kid);
-        if (tiny) { ctx.fillStyle = '#d8b878'; ctx.fillRect(X - 1, Y - 1, 2, 2); break; }
+        if (tiny) { ctx.fillStyle = u.fed ? FED_COL : '#d8b878'; ctx.fillRect(X - 1, Y - 1, 2, 2); break; }
+        // the Federation's convoys fly its pennant
+        if (u.fed) { ctx.fillStyle = '#3d3028'; ctx.fillRect(X + z * 0.12, Y - z * 0.62, z * 0.04, z * 0.5); ctx.fillStyle = FED_COL; ctx.fillRect(X + z * 0.16, Y - z * 0.62, z * 0.2, z * 0.12); }
         if ((k ? k.era : 0) >= 7) { ctx.fillStyle = k ? k.css : '#888'; ctx.fillRect(X - z * 0.25, Y - z * 0.14, z * 0.36, z * 0.22); ctx.fillStyle = '#ddd'; ctx.fillRect(X + z * 0.11, Y - z * 0.1, z * 0.12, z * 0.18); }
         else { ctx.fillStyle = '#8a6440'; ctx.fillRect(X - z * 0.2, Y - z * 0.14, z * 0.3, z * 0.18); ctx.fillStyle = '#efe7d4'; ctx.beginPath(); ctx.arc(X - z * 0.05, Y - z * 0.14, z * 0.15, Math.PI, 0); ctx.fill(); ctx.fillStyle = '#6b5440'; ctx.fillRect(X + z * 0.14, Y - z * 0.1, z * 0.16, z * 0.12); }
         break;
@@ -1421,7 +1564,7 @@ function drawArmy(ctx, u, X, Y, z, tiny) {
   ctx.fillStyle = '#2f2620'; ctx.fillRect(bx, by, Math.max(1, z * 0.05), z * 0.7);
   ctx.fillStyle = col; ctx.fillRect(bx + z * 0.05, by, z * 0.34, z * 0.2);
   if (z >= 9) {
-    ctx.font = `600 ${Math.max(9, z * 0.42)}px "IBM Plex Mono", ui-monospace, monospace`;
+    ctx.font = `600 ${Math.max(9, z * 0.42)}px "Alegreya Sans", system-ui, sans-serif`;
     ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.fillStyle = '#fff';
     const txt = fmtNum(u.n);
     ctx.strokeText(txt, X, Y + z * 0.75); ctx.fillText(txt, X, Y + z * 0.75);
@@ -1430,7 +1573,7 @@ function drawArmy(ctx, u, X, Y, z, tiny) {
 function drawShip(ctx, u, X, Y, z, tiny) {
   const k = G.kMap.get(u.kid);
   const era = u.era || 0;
-  const col = k ? k.css : '#999';
+  const col = u.fed ? FED_COL : k ? k.css : '#999';
   if (tiny) { ctx.fillStyle = u.kind === 'fleet' ? col : '#eee'; ctx.fillRect(X - 1.5, Y - 1, 3, 2); return; }
   const s = z * (u.kind === 'fleet' ? 0.75 : 0.6);
   const ang = u.path && u.pi < u.path.length ? Math.sign((u.path[u.pi] % G.W + 0.5) - u.x) || 1 : 1;
@@ -1452,7 +1595,7 @@ function drawShip(ctx, u, X, Y, z, tiny) {
   }
   ctx.restore();
   if (u.kind === 'fleet' && z >= 9) {
-    ctx.font = `600 ${Math.max(9, z * 0.4)}px "IBM Plex Mono", ui-monospace, monospace`; ctx.textAlign = 'center';
+    ctx.font = `600 ${Math.max(9, z * 0.4)}px "Alegreya Sans", system-ui, sans-serif`; ctx.textAlign = 'center';
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.fillStyle = '#fff';
     ctx.strokeText(fmtNum(u.n), X, Y + z * 0.7); ctx.fillText(fmtNum(u.n), X, Y + z * 0.7);
   }
@@ -1763,7 +1906,7 @@ function drawLabels(ctx, v) {
       if (!free(X - tw / 2 - 3, Y - fs * 0.6, X + tw / 2 + 3, Y + fs * 1.3)) continue;
       ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(6,9,18,0.8)'; ctx.fillStyle = '#f4efe4';
       ctx.strokeText(name, X, Y); ctx.fillText(name, X, Y);
-      ctx.font = `500 ${Math.max(9, fs * 0.55)}px "IBM Plex Mono", ui-monospace, monospace`;
+      ctx.font = `500 ${Math.max(9, fs * 0.55)}px "Alegreya Sans", system-ui, sans-serif`;
       const sub = `${ERAS[k.era].s.toUpperCase()} · ${fmtNum(k.pop)}${k.wars.size ? ' · ⚔' : ''}`;
       ctx.lineWidth = 3; ctx.strokeText(sub, X, Y + fs * 0.85); ctx.fillStyle = k.css; ctx.fillText(sub, X, Y + fs * 0.85);
     }
@@ -1774,7 +1917,7 @@ function drawLabels(ctx, v) {
       if (z < 11 && s.tier < 3 && !s.isCap) continue;
       const X = ox + (s.x + 0.5) * z, Y = oy + (s.y + 1.4) * z;
       const fs = clamp(z * 0.42, 10, 15);
-      ctx.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`;
+      ctx.font = `600 ${fs}px "Alegreya Sans", system-ui, sans-serif`;
       const label = (s.isCap ? '★ ' : '') + s.name + (z >= 14 ? '  ' + fmtNum(s.pop) : '');
       const tw = ctx.measureText(label).width;
       if (!free(X - tw / 2, Y - fs * 0.6, X + tw / 2, Y + fs * 0.6)) continue;

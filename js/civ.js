@@ -6,9 +6,14 @@
 
 /* ---------- events ---------- */
 function logEvent(cat, html, x, y, toast) {
-  const e = { y: year(), cat, html, x: x === undefined ? -1 : x, y2: y === undefined ? -1 : y };
+  const e = { y: year(), cat, html, x: x === undefined ? -1 : x, y2: y === undefined ? -1 : y, major: !!toast };
   G.events.push(e);
-  if (G.events.length > 2500) G.events.splice(0, 500);
+  // trim old minor events first, so long histories keep their wars, ages and collapses
+  if (G.events.length > 3000) {
+    const cut = G.events.length - 1500;
+    G.events = G.events.filter((x, i) => i >= cut || x.major);
+    if (G.events.length > 3000) G.events.splice(0, G.events.length - 3000);
+  }
   if (toast && typeof uiToast === 'function') uiToast(e);
   if (typeof toNews === 'function') toNews(e, toast);
   return e;
@@ -77,6 +82,14 @@ function newKingdom(linId, opts) {
     cx: 0, cy: 0, area: 0, retaliate: -1, nextElection: 0, tradeOut: 0,
     annals: [], rulerLog: [], warLog: [], eraLog: [], tally: {}, motto: pick(MOTTOS), origin: Object.assign({ y: year() }, opts.origin || {}),
     peakY: year(), peakCities: 0,
+    // the economy of war: atomic warheads in store, the year the first was built, weariness of war (0-1),
+    // and the yearly ledger of what the realm lacks and has to spare (realmLedger)
+    warheads: 0, builtNuke: 0, weary: 0, ledger: null,
+    // relations (diplomacy.js): pacts of peace (id -> year they run out), sworn allies who join each other's
+    // wars, the realm it pays tribute to, its infamy (0-100), its creed, the realms it fears, its strength
+    // this year, the realm outlaws hold a grudge against, and its dealings with the trade federation
+    pacts: new Map(), allyFull: new Set(), liege: -1, tribY: 0, tribPaid: 0, infamy: 0, infamyY: -99, creed: 'order', threats: null, pw: 0, foe: -1,
+    fedSold: 0, fedBought: 0, embargo: false,
   };
   k.era = eraFor(k.tech);
   G.kingdoms.push(k); G.kMap.set(k.id, k);
@@ -141,7 +154,7 @@ function killKingdom(k, how) {
   if (!k.alive) return;
   k.alive = false; k.fell = year();
   G.kingdoms = G.kingdoms.filter(x => x !== k);
-  for (const o of G.kingdoms) { o.rel.delete(k.id); o.wars.delete(k.id); o.allies.delete(k.id); o.trade.delete(k.id); }
+  for (const o of G.kingdoms) { o.rel.delete(k.id); o.wars.delete(k.id); o.allies.delete(k.id); o.trade.delete(k.id); o.pacts.delete(k.id); o.allyFull.delete(k.id); if (o.liege === k.id) o.liege = -1; }
   G.stats.fallen++;
   k.fellHow = (how || 'its last people scattered').replace(/<[^>]+>/g, '');
   const lr = k.rulerLog[k.rulerLog.length - 1]; if (lr && !lr.to) { lr.to = year(); lr.fate = 'outlived the realm'; }
@@ -163,7 +176,10 @@ function foundSettlement(x, y, kid, linId, members, opts) {
     foodS: 25, wood: 14, stone: 4, gold: 0, faith: 0, plan: null, housing: 5, tier: 0,
     happy: 0.7, founded: year(), genes: Object.assign({}, opts.genes || L.genes), muts: (opts.muts || L.muts).slice(),
     rel: k.religion, plague: null, immuneT: 0, blessT: 0, curseT: 0, tiles: [], nb: 0, farms: 0, cnt: new Array(17).fill(0),
-    coastal: false, radius: 2.5, isCap: false, siege: 0, evoT: randi(0, 9), nbrs: [], relic: false, area: 0, alarm: 0, food: 1
+    coastal: false, radius: 2.5, isCap: false, siege: 0, evoT: randi(0, 9), nbrs: [], relic: false, area: 0, alarm: 0, food: 1,
+    crime: 0.1, unsolved: 0, cases: [], ore: newOre(), goods: newGoods(), cleared: 0,
+    toolQ: 1, armsQ: 1,
+    shaft: -1, ugLv: [newDig(), newDig(), newDig()], ugB: [0, 0, 0, 0, 0]
   };
   G.settlements.push(s); G.sMap.set(s.id, s);
   k.sids.push(s.id);
@@ -212,6 +228,7 @@ function processRoadQueue() {
 function abandonSettlement(s, silent, how, killAll) {
   if (!G.sMap.has(s.id)) return;
   const k = G.kMap.get(s.kid);
+  underForget(s);
   for (const p of s.people.slice()) { if (killAll) killPerson(p, how || 'when the city fell'); else { setHome(p, -1); p.st = 'idle'; } }
   G.sMap.delete(s.id);
   G.settlements = G.settlements.filter(x => x !== s);
@@ -254,6 +271,8 @@ function transferSettlement(s, nk, how) {
 /* ---------- buildings ---------- */
 function placeBuilding(i, type, s, v) {
   if (G.bType[i] === BT.RUIN || G.bType[i] === BT.RELIC) G.bType[i] = 0;
+  // building in the woods means felling the trees first (a lumber camp keeps its forest)
+  if (G.timber && G.timber[i] && type !== BT.LUMBER && type !== BT.RUIN && type !== BT.RELIC) { s.wood += G.timber[i] / 25; clearForest(i); }
   G.bType[i] = type; G.bOwn[i] = s.id; G.bVar[i] = v !== undefined ? v : randi(0, 255);
   s.cnt[type]++; s.nb++;
   markBldDirty(i);
@@ -305,17 +324,25 @@ function roomy(i) {
 }
 function housingOf(s, k) {
   const c = HCAP[k.era];
-  return 5 + s.cnt[BT.HOUSE] * c + s.cnt[BT.TOWER] * c * 3 + (s.extraHomes || 0);
+  return 5 + s.cnt[BT.HOUSE] * c + s.cnt[BT.TOWER] * c * 3 + (s.extraHomes || 0) + ugHousing(s, c);
 }
+// wood, stone, iron, coal
 function buildCost(type, era) {
-  if (type === BT.HOUSE) return era >= 3 ? [3, 2] : [3, 0];
-  if (type === BT.TOWER) return [4, 8];
-  return [6, era >= 2 ? 4 : 0];
+  if (type === BT.HOUSE) return era >= 3 ? [3, 2, 0, 0] : [3, 0, 0, 0];
+  if (type === BT.TOWER) return [4, 8, 3, 0];
+  if (type === BT.FACTORY) return [6, 4, 8, 4];
+  if (type === BT.SPACEPORT) return [10, 10, 25, 5];
+  return [6, era >= 2 ? 4 : 0, 0, 0];
 }
+// once a realm uses money, its great works cost gold too, from the town or else the realm's treasury
+const GOLD_COST = { [BT.TOWER]: 6, [BT.FACTORY]: 12, [BT.SPACEPORT]: 30 };
 function planBuilding(s, k, type, i) {
-  const [w, st] = buildCost(type, k.era);
-  if (s.wood < w || s.stone < st) return false;
-  s.wood -= w; s.stone -= st;
+  const [w, st, fe, co] = buildCost(type, k.era);
+  const gold = k.currency && law('gold', true) ? GOLD_COST[type] || 0 : 0;
+  if (s.wood < w || s.stone < st || s.ore.iron < fe || s.ore.coal < co) return false;
+  if (gold && Math.max(0, s.gold) + Math.max(0, k.treasury || 0) * 0.5 < gold) return false;
+  s.wood -= w; s.stone -= st; s.ore.iron -= fe; s.ore.coal -= co;
+  if (gold) { const g = Math.min(Math.max(0, s.gold), gold); s.gold -= g; k.treasury = (k.treasury || 0) - (gold - g); }
   s.plan = { i, type, t: 30 };
   return true;
 }
@@ -346,6 +373,13 @@ function growBuildings(s, k) {
     if (i < 0) { type = BT.HOUSE; i = findTileFor(s, j => houseOK(j) && roomy(j), lim + 12); if (i < 0) i = findTileFor(s, houseOK, lim); }
     if (i >= 0 && planBuilding(s, k, type, i)) return;
   }
+  // a town with no mine sinks a shaft, on a hill if it has one and through the plain if not, to reach the
+  // seams in the rock below; this comes before the other civic buildings, however many the town has
+  if (!n[BT.MINE] && era >= 2 && s.tier >= 1 && underOn()) {
+    let i = findTileFor(s, j => freeTile(j) && isHillTile(j), s.tiles.length);
+    if (i < 0) i = outskirtTile(s, houseOK);
+    if (i >= 0 && planBuilding(s, k, BT.MINE, i)) return;
+  }
   // civic buildings by size
   const others = s.nb - n[BT.HOUSE] - n[BT.TOWER];
   if (others < TIER_BLD[s.tier]) {
@@ -369,7 +403,7 @@ function growBuildings(s, k) {
   // towers replace houses in the core
   if (era >= 8 && s.tier >= 4 && chance(0.08)) {
     const i = s.tiles[randi(0, Math.min(s.tiles.length - 1, 10))];
-    if (G.bType[i] === BT.HOUSE && G.bOwn[i] === s.id && s.stone >= 6) { s.stone -= 6; s.cnt[BT.HOUSE]--; s.cnt[BT.TOWER]++; G.bType[i] = BT.TOWER; markBldDirty(i); }
+    if (G.bType[i] === BT.HOUSE && G.bOwn[i] === s.id && s.stone >= 6 && s.ore.iron >= 3) { s.stone -= 6; s.ore.iron -= 3; s.cnt[BT.HOUSE]--; s.cnt[BT.TOWER]++; G.bType[i] = BT.TOWER; markBldDirty(i); }
   }
 }
 
@@ -527,7 +561,7 @@ function computeNeighbors() {
 function assignJobs(s, k) {
   const adults = [];
   for (const p of s.people) {
-    if (p.grp || p.job === 'leader') continue;
+    if (p.grp || p.job === 'leader' || p.jailT) continue;
     if (p.age < 13 * TPY) { if (p.job !== 'child') setJob(p, 'child'); continue; }
     if (p.age > p.life * TPY * 0.85) { if (p.job !== 'elder') setJob(p, 'elder'); continue; }
     adults.push(p);
@@ -542,14 +576,15 @@ function assignJobs(s, k) {
     hunter: k.era <= 3 ? Math.round(n * 0.08) : 0,
     fisher: s.coastal ? Math.round(n * 0.1) : 0,
     woodcutter: n >= 3 ? Math.max(1, Math.round(n * 0.1)) : 0,
-    miner: s.cnt[BT.MINE] ? Math.max(1, Math.round(n * 0.07)) : 0,
+    miner: s.cnt[BT.MINE] ? Math.max(1, Math.round(n * (0.06 + 0.02 * Math.min(3, s.cnt[BT.MINE])))) : 0,
     builder: n >= 3 ? Math.max(1, Math.round(n * 0.06)) : 0,
+    artisan: s.cnt[BT.WORKSHOP] && law('crafts', true) ? Math.max(1, Math.round(n * 0.05)) : 0,
     scholar: k.era >= 2 ? Math.round(n * 0.06) : 0,
     priest: s.cnt[BT.TEMPLE] ? Math.max(1, Math.round(n * 0.03)) : 0,
     merchant: k.era >= 3 ? Math.round(n * 0.04) : 0,
   };
   // tiny hamlets can't afford miners and builders: everyone forages first
-  if (n <= 3) { want.miner = 0; want.builder = 0; want.scholar = 0; want.priest = 0; want.merchant = 0; if (n < 3) want.woodcutter = 0; }
+  if (n <= 3) { want.miner = 0; want.builder = 0; want.artisan = 0; want.scholar = 0; want.priest = 0; want.merchant = 0; if (n < 3) want.woodcutter = 0; }
   const isFood = j => j === 'farmer' || j === 'gatherer' || j === 'hunter' || j === 'fisher';
   const foodMin = Math.max(1, Math.ceil(n * (s.hungry ? 0.6 : 0.42)));
   const foodWant = want.farmer + want.gatherer + want.hunter + want.fisher;
@@ -561,9 +596,9 @@ function assignJobs(s, k) {
     const restless = (p.wantJob && p.wantJob !== j && want[p.wantJob]) || (p.pref && (p.pref[j] || 0) < -3);
     if (!restless && want[j] && (cnt[j] || 0) < want[j]) cnt[j] = (cnt[j] || 0) + 1; else free.push(p);
   }
-  const order = ['farmer', 'gatherer', 'warrior', 'woodcutter', 'fisher', 'hunter', 'builder', 'miner', 'scholar', 'merchant', 'priest'];
+  const order = ['farmer', 'gatherer', 'warrior', 'woodcutter', 'fisher', 'hunter', 'builder', 'miner', 'artisan', 'scholar', 'merchant', 'priest'];
   // what suits a villager: what they want, what they're skilled at, what they enjoy, and what their traits fit
-  const TRAIT_FIT = { farmer: ['greenthumb'], gatherer: ['greenthumb', 'swift'], hunter: ['tracker', 'keen', 'swift'], fisher: ['tracker'], woodcutter: ['strong', 'crafter'], miner: ['strong', 'tough', 'crafter'], builder: ['crafter'], warrior: ['veteran', 'brave', 'strong', 'bloodthirsty', 'commanding'], scholar: ['learned', 'bright', 'genius'], merchant: ['silver', 'greedy'], priest: ['pious', 'healer'] };
+  const TRAIT_FIT = { farmer: ['greenthumb'], gatherer: ['greenthumb', 'swift'], hunter: ['tracker', 'keen', 'swift'], fisher: ['tracker'], woodcutter: ['strong', 'crafter'], miner: ['strong', 'tough', 'crafter'], builder: ['crafter'], artisan: ['crafter'], warrior: ['veteran', 'brave', 'strong', 'bloodthirsty', 'commanding'], scholar: ['learned', 'bright', 'genius'], merchant: ['silver', 'greedy'], priest: ['pious', 'healer'] };
   const fit = (p, j) => (p.wantJob === j ? 30 : 0) + ((p.skill && p.skill[j]) || 0) * 0.6 + prefOf(p, j) * 2 + (TRAIT_FIT[j] || []).reduce((a, t) => a + (p.traits.indexOf(t) >= 0 ? 6 : 0), 0) - (j === 'warrior' && p.traits.indexOf('cowardly') >= 0 ? 12 : 0) - (j === 'warrior' && p.traits.indexOf('peaceful') >= 0 ? 6 : 0);
   for (const p of free) {
     let job = null, best = -1e9;
@@ -580,7 +615,8 @@ function assignJobs(s, k) {
     if (isFood(p.job) || (p.job === 'warrior' && war)) continue;
     setJob(p, agri ? 'farmer' : 'gatherer'); fc++;
   }
-  for (const p of s.people) if (p.job === 'warrior' && p.wpn && p.wpn.era < k.era) equip(p, k.era, true);
+  // warriors whose gear has fallen behind the age are re-armed from the armory, if it has the arms
+  for (const p of s.people) if (p.job === 'warrior' && p.wpn && p.wpn.era < k.era) armFromStock(p, s, k);
 }
 function settlementYear(s) {
   const k = G.kMap.get(s.kid); if (!k) return;
@@ -598,7 +634,7 @@ function settlementYear(s) {
       if (s.pop > 40 && chance(0.3)) logEvent('disaster', `Famine struck ${sName(s)}.`, s.x, s.y, false);
     }
   } else s.hungry = 0;
-  s.foodS = Math.min(s.foodS, s.pop * 4 + 30);
+  s.foodS = Math.min(s.foodS, (s.pop * 4 + 30) * (s.ugB && s.ugB[UGB.GRANARY] ? 1.5 : 1));
   s.wood = Math.min(s.wood, 80 + s.pop); s.stone = Math.min(s.stone, 80 + s.pop);
   // love, friendship, births
   const omF = G.omen && G.omen.fer ? G.omen.fer : 1;
@@ -631,10 +667,16 @@ function settlementYear(s) {
   const era = k.era;
   let oldest = null;
   for (const p of s.people.slice()) {
-    const a = ageY(p);
     if (!oldest || p.age > oldest.age) oldest = p;
-    if (a === 50 || a === 75 || a === 100) story(p, '🎂', a === 100 ? `Turned one hundred. Demanded a bigger cake.` : a === 75 ? `Turned seventy-five and outlived most of their friends.` : `Turned fifty and started complaining about their knees.`);
-    if (a === 100) nickname(p, 'old');
+    // Towns take their years on different ticks (townYears), so someone who moved here may
+    // already have had this year in their old town, or may have waited more or less than a year.
+    if (p.yrT >= 0 && p.yrT <= G.tick && Math.floor(p.yrT / TPY) === Math.floor(G.tick / TPY)) continue;
+    const since = p.yrT >= 0 && p.yrT <= G.tick ? G.tick - p.yrT : TPY;
+    p.yrT = G.tick;
+    const a = ageY(p), was = Math.floor((p.age - since) / TPY);
+    const turned = was < 100 && a >= 100 ? 100 : was < 75 && a >= 75 ? 75 : was < 50 && a >= 50 ? 50 : 0;
+    if (turned) story(p, '🎂', turned === 100 ? `Turned one hundred. Demanded a bigger cake.` : turned === 75 ? `Turned seventy-five and outlived most of their friends.` : `Turned fifty and started complaining about their knees.`);
+    if (turned === 100) nickname(p, 'old');
     if (!p.dead) lifeYear(p, s, k);
     if (p.dead || p.sid !== s.id) continue;
     if (p.traits.indexOf('unaging') >= 0 || !G.laws.aging) continue;
@@ -642,7 +684,7 @@ function settlementYear(s) {
     if (p.age > max && chance(0.5)) killPerson(p, 'of old age');
   }
   if (oldest && !oldest.dead && ageY(oldest) >= 60 && s.oldestId !== oldest.id) { s.oldestId = oldest.id; story(oldest, '👴', `Became the oldest person in ${who(s)}.`); }
-  if (G.sMap.has(s.id)) positionsYear(s, k);
+  if (G.sMap.has(s.id)) { positionsYear(s, k); crimeYear(s, k); economyYear(s, k); underYear(s, k); if (s.ugB && s.ugB[UGB.SHRINE]) s.faith = (s.faith || 0) + 2; }
   if (G.sMap.has(s.id)) { disasterYear(s, k); if (s.blightT > 0) s.blightT -= TPY; townYear(s, k); }
   assignJobs(s, k);
   // happiness
@@ -892,12 +934,20 @@ function civilWar(k) {
 }
 
 /* ---------- war & peace ---------- */
-function kPower(k) { let w = 0; for (const id of k.sids) { const s = G.sMap.get(id); if (s) for (const p of s.people) if (p.job === 'warrior') w += p.atk; } return w + k.pop * 0.3; }
-function declareWar(a, b, why, noCascade) {
+// warriors' strength plus the realm's people, counted from its towns (k.pop is only updated once a year,
+// so a realm founded this year would otherwise count as having nobody)
+function kPower(k) { let w = 0, pop = 0; for (const id of k.sids) { const s = G.sMap.get(id); if (!s) continue; pop += s.pop; for (const p of s.people) if (p.job === 'warrior') w += p.atk; } return w + pop * 0.3; }
+// noCascade: this realm is joining someone else's war, so nobody else is drawn in by it.
+// refused: the victim was offered tribute first, so the world judges the attack less harshly.
+function declareWar(a, b, why, noCascade, refused) {
   if (!a.alive || !b.alive || a === b || a.wars.has(b.id)) return;
+  if (!noCascade) judgeWar(a, b, refused);
+  a.pacts.delete(b.id); b.pacts.delete(a.id);
+  if (a.liege === b.id) a.liege = -1;
+  if (b.liege === a.id) b.liege = -1;
   a.wars.set(b.id, { start: year() });
   b.wars.set(a.id, { start: year() });
-  a.allies.delete(b.id); b.allies.delete(a.id); a.trade.delete(b.id); b.trade.delete(a.id);
+  a.allies.delete(b.id); b.allies.delete(a.id); a.allyFull.delete(b.id); b.allyFull.delete(a.id); a.trade.delete(b.id); b.trade.delete(a.id);
   a.rel.set(b.id, -70); b.rel.set(a.id, -70);
   G.stats.wars++;
   a.warLog.push({ enemy: b.id, ename: kName(b), y0: year(), y1: 0, gained: 0, lost: 0, attacker: true });
@@ -906,18 +956,16 @@ function declareWar(a, b, why, noCascade) {
   annal(a, 'war', `Declared war on ${kName(b)} ${whyTxt}.`);
   annal(b, 'war', `${kName(a)} declared war on it ${whyTxt}.`);
   logEvent('war', `${kSpan(a)} declared war on ${kSpan(b)} ${why || pick(CASUS)}.`, b.cx, b.cy, a.pop + b.pop > 200 || a.era >= 4);
-  if (!noCascade) {
-    for (const cid of b.allies) {
-      const c = G.kMap.get(cid);
-      if (c && c.alive && !c.wars.has(a.id) && chance(0.65)) declareWar(c, a, `to honor its alliance with ${kSpan(b)}`, true);
-    }
-  }
+  if (!noCascade) warCascade(a, b);
 }
 function makePeace(a, b) {
   a.wars.delete(b.id); b.wars.delete(a.id);
   a.truce.set(b.id, year() + 15); b.truce.set(a.id, year() + 15);
   a.rel.set(b.id, -15); b.rel.set(a.id, -15);
-  a.grudge.set(b.id, (a.grudge.get(b.id) || 0) + 20); b.grudge.set(a.id, (b.grudge.get(a.id) || 0) + 20);
+  // the side that lost towns holds the deeper grudge; the winner has little to avenge
+  const lostBy = (x, y) => { const w = x.warLog.find(q => q.enemy === y.id && !q.y1); return w ? w.lost - w.gained : 0; };
+  const la = lostBy(a, b), lb = lostBy(b, a);
+  a.grudge.set(b.id, (a.grudge.get(b.id) || 0) + (la > 0 ? 25 : la < 0 ? 5 : 15)); b.grudge.set(a.id, (b.grudge.get(a.id) || 0) + (lb > 0 ? 25 : lb < 0 ? 5 : 15));
   const sites = a.sids.concat(b.sids).map(id => G.sMap.get(id)).filter(Boolean);
   const place = sites.length ? pick(sites).name : 'the Field';
   for (const [x, yk] of [[a, b], [b, a]]) {
@@ -932,71 +980,7 @@ function inContact(a, b) {
   if (a.era >= 6 && b.era >= 6) return true;
   return dist(a.cx, a.cy, b.cx, b.cy) < 45 + (a.era + b.era) * 3;
 }
-function diplomacy() {
-  const ks = G.kingdoms;
-  const omW = G.omen && G.omen.war ? G.omen.war : 1;
-  const omO = G.omen && G.omen.opinion ? G.omen.opinion : 0;
-  for (const a of ks) {
-    if (!a.alive) continue;
-    const acap = G.sMap.get(a.capital);
-    const agg = acap ? acap.genes.agg : 1;
-    for (const b of ks) {
-      if (a === b || !b.alive) continue;
-      if (!inContact(a, b)) continue;
-      let o = a.sp === b.sp ? 15 : -4;
-      if (a.religion >= 0 && a.religion === b.religion) o += 15;
-      else if (a.religion >= 0 && b.religion >= 0) o -= a.gov === GOV.Theocracy ? 22 : 6;
-      if (G.borders.has(pairKey(a.id, b.id))) o -= 9;
-      if (a.allies.has(b.id)) o += 30;
-      if (a.trade.has(b.id)) o += 15;
-      if (a.wars.has(b.id)) o -= 60;
-      o += traitAdd(a, 'diplo') - (agg - 1) * 22 + omO;
-      if (GOVS[a.gov].elect && GOVS[b.gov].elect) o += 12;
-      if (a.gov === GOV.Dominion || b.gov === GOV.Dominion) o -= 30;
-      if (acap && hasMut(acap, 'psychic')) o += 10;
-      const gr = a.grudge.get(b.id) || 0; o -= gr;
-      if (gr) a.grudge.set(b.id, gr * 0.95);
-      let cur = a.rel.has(b.id) ? a.rel.get(b.id) : 0;
-      cur += (o - cur) * 0.15 + gauss() * 4;
-      cur = clamp(cur, -100, 100);
-      a.rel.set(b.id, cur);
-      const tr = a.truce.get(b.id) || 0;
-      if (G.laws.wars && !a.wars.has(b.id) && year() > tr && cur < -20 && a.wars.size < 2) {
-        const pa = kPower(a), pb = kPower(b);
-        let p = 0.07 * traitMul(a, 'war') * agg * omW * (pa > pb * 0.8 ? 1 : 0.2);
-        if (a.era >= 9 && b.era >= 9) p *= 0.45;
-        if (a.allies.has(b.id)) p *= 0.1;
-        if (chance(p)) declareWar(a, b, b.religion !== a.religion && a.gov === GOV.Theocracy ? 'in a holy war' : pick(CASUS));
-      }
-      if (!a.wars.has(b.id)) {
-        const bo = b.rel.has(a.id) ? b.rel.get(a.id) : 0;
-        if (!a.allies.has(b.id) && cur > 45 && bo > 45 && chance(0.08)) {
-          if (!law('alliances', true)) continue;
-          a.allies.add(b.id); b.allies.add(a.id);
-          logEvent('peace', `${kSpan(a)} and ${kSpan(b)} forged an alliance.`, a.cx, a.cy, false);
-        } else if (a.allies.has(b.id) && (cur < 5 || bo < 5)) {
-          a.allies.delete(b.id); b.allies.delete(a.id);
-          logEvent('peace', `The alliance between ${kSpan(a)} and ${kSpan(b)} collapsed.`, a.cx, a.cy, false);
-        }
-        if (!a.trade.has(b.id) && cur > 5 && bo > 5 && a.era >= 2 && b.era >= 2 && chance(0.12)) { a.trade.add(b.id); b.trade.add(a.id); }
-        else if (a.trade.has(b.id) && cur < -20) { a.trade.delete(b.id); b.trade.delete(a.id); }
-        if (a.allies.has(b.id) && a.sp === b.sp && a.era >= 7 && b.era >= 7 && cur > 75 && bo > 75 && chance(0.012)) { unify(a, b); return; }
-        if (b.sids.length <= 2 && a.sids.length >= 6 && a.sp === b.sp && bo > 20 && G.borders.has(pairKey(a.id, b.id)) && !b.wars.size && chance(0.05)) { annex(a, b); return; }
-      }
-    }
-    for (const [bid, w] of a.wars) {
-      const b = G.kMap.get(bid);
-      if (!b || !b.alive) { a.wars.delete(bid); continue; }
-      if (a.id > bid && b.wars.has(a.id)) continue;
-      const yrs = year() - w.start;
-      let p = 0.02 + yrs * 0.012;
-      if (a.sids.length <= 1 || b.sids.length <= 1) p += 0.1;
-      p *= (traitMul(a, 'war') < 1 ? 1.8 : 1) * (traitMul(b, 'war') < 1 ? 1.8 : 1);
-      if (yrs < 3) p = 0;
-      if (chance(p)) makePeace(a, b);
-    }
-  }
-}
+// diplomacy() is in diplomacy.js
 function unify(a, b) {
   const big = a.pop >= b.pop ? a : b, small = big === a ? b : a;
   const smallName = kSpan(small);
@@ -1030,19 +1014,24 @@ function planAttacks(k) {
     }
     if (!best) continue;
     if (formSquad(k, best[0], best[1], naval)) sq++;
-    if (k.era >= 8 && hasTech(k, 'Flight') && chance(0.6)) spawnBomber(best[0], k, best[1]);
+    // a bomber is built from the town's arms and iron
+    const bs = best[0];
+    if (k.era >= 8 && hasTech(k, 'Flight') && chance(0.6) && bs.goods.arms >= 4 && bs.ore.iron >= 3) { bs.goods.arms -= 4; bs.ore.iron -= 3; spawnBomber(bs, k, best[1]); }
   }
-  if (G.laws.nukes && hasTech(k, 'Nuclear Fission')) {
+  // only a warhead already built can be launched, and each launch uses one up
+  if (G.laws.nukes && k.warheads > 0) {
     const tr = rulerTraits(k);
     for (const [eid] of k.wars) {
       const e = G.kMap.get(eid); if (!e) continue;
       let p = 0.012 * (tr.includes('mad') ? 4 : 1) * (tr.includes('warlike') ? 2 : 1) * (tr.includes('peaceful') ? 0.2 : 1);
       if (k.pop < e.pop * 0.6) p *= 2.5;
+      // an enemy with warheads of its own could answer in kind: most rulers hold back (madmen less so)
+      if (e.warheads > 0) p *= tr.includes('mad') ? 0.6 : 0.25;
       if (k.retaliate === eid) p = 0.65;
       if (chance(p)) {
         let tgt = null; for (const id of e.sids) { const s = G.sMap.get(id); if (s && (!tgt || s.pop > tgt.pop)) tgt = s; }
         const src = G.sMap.get(k.capital);
-        if (tgt && src) { launchNuke(src, k, tgt); if (hasTech(e, 'Nuclear Fission')) e.retaliate = k.id; k.retaliate = -1; break; }
+        if (tgt && src) { k.warheads--; launchNuke(src, k, tgt); if (e.warheads > 0) e.retaliate = k.id; k.retaliate = -1; break; }
       }
     }
   }
@@ -1050,7 +1039,11 @@ function planAttacks(k) {
 
 /* ---------- realm yearly ---------- */
 const ERA_COST = [400, 900, 1900, 3600, 6000, 8500, 10500, 12500, 14500, 16500, 18500, 20500, 23000];
-function techCost(tc) { const t = TECHS[Math.min(tc, TECHS.length - 1)]; return ERA_COST[t.era] * (1 + 0.1 * (tc - ERA_START[t.era])); }
+// Without this, every era takes about 50 years and realms reach the stars by year 750. Later eras now
+// take progressively longer, so a long-lived world reaches the Space Age after well over a thousand
+// years at the default pace of discovery (sooner when one realm rules everything, later in a divided world).
+const ERA_PACE = [1, 1.1, 1.25, 1.4, 1.6, 1.9, 2.2, 2.6, 3, 3.4, 3.8, 4.2, 4.6];
+function techCost(tc) { const t = TECHS[Math.min(tc, TECHS.length - 1)]; return ERA_COST[t.era] * ERA_PACE[t.era] * (1 + 0.1 * (tc - ERA_START[t.era])); }
 function learnTech(k) {
   const t = TECHS[k.tech];
   k.tech++;
@@ -1071,7 +1064,7 @@ function learnTech(k) {
 function onEraUp(k) {
   const era = k.era;
   G.dirtyRoads = true; G.dirtyTerritory = true;
-  for (const id of k.sids) { const s = G.sMap.get(id); if (s) { markBldDirtyArea(s.x, s.y, s.radius + 2); for (const p of s.people) if (p.job === 'warrior') equip(p, era, true); else recalcStats(p); } }
+  for (const id of k.sids) { const s = G.sMap.get(id); if (s) { markBldDirtyArea(s.x, s.y, s.radius + 2); for (const p of s.people) if (p.job === 'warrior') armFromStock(p, s, k); else recalcStats(p); } }
   const first = G.firsts[era] === undefined;
   k.eraLog.push({ era, y: year(), first });
   annal(k, 'era', `Entered the ${ERAS[era].n}${first ? ', first of all the realms of the world' : ''}.`);
@@ -1158,6 +1151,12 @@ function rulerYear(k) {
   const ruler = G.uMap.get(k.rulerId);
   if (ruler) reignYear(k, ruler);
 }
+// the share of a realm's people who live in a town with a factory
+function industryOf(k) {
+  let all = 0, ind = 0;
+  for (const id of k.sids) { const s = G.sMap.get(id); if (!s) continue; all += s.pop; if (s.cnt[BT.FACTORY]) ind += s.pop; }
+  return all ? ind / all : 0;
+}
 function kingdomYear(k) {
   if (!k.alive) return;
   let pop = 0;
@@ -1186,6 +1185,8 @@ function kingdomYear(k) {
   if (k.generalT > 0) k.generalT--;
   if (G.omen && G.omen.research) mult *= G.omen.research;
   if (relic) mult *= 1.25;
+  // from the industrial age on, research runs on industry: towns without factories hold a realm back
+  if (k.era >= 7) mult *= 0.75 + 0.5 * industryOf(k);
   let higher = 0;
   for (const o of G.kingdoms) if (o !== k && o.tech > k.tech && (o.trade.has(k.id) || G.borders.has(pairKey(o.id, k.id)) || o.allies.has(k.id))) higher = Math.max(higher, o.tech - k.tech);
   if (higher) mult *= 1.1 + Math.min(0.3, higher * 0.04);
@@ -1219,8 +1220,10 @@ function kingdomYear(k) {
     if (n) logEvent('evo', `Gene-crafters of ${kSpan(k)} engineered the <b>${MUTATIONS[m].n}</b> trait into their people.`, k.cx, k.cy, false);
   }
   if (G.laws.machines && hasTech(k, 'Artificial Minds') && k.lang !== 'synth' && k.sids.length >= 3 && chance(0.007 * (rulerTraits(k).includes('mad') ? 3 : 1))) machineUprising(k);
-  if (k.wars.size) planAttacks(k);
+  if (k.wars.size) { warUpkeep(k); hireSellswords(k); planAttacks(k); } else k.weary = Math.max(0, k.weary - 0.15);
+  buildArsenal(k);
   if (k.trade.size && chance(0.5)) spawnTrade(k);
+  if (chance(0.6)) spawnHaul(k);
   if (k.era >= 9 && hasTech(k, 'Rocketry') && cap && chance(0.25 + k.era * 0.03)) spawnRocket(cap, k);
   if (k.era >= 8 && k.sids.length >= 2 && chance(0.6)) spawnAirliner(k);
   if (k.tech >= TECHS.length && G.laws.ascension) {
@@ -1239,6 +1242,7 @@ function buildWonder(k, cap) {
   k.wonders.push(era); k.goldenT = Math.max(k.goldenT, 20);
   annal(k, 'wonder', `Completed ${ERAS[era].wonder} in ${who(cap)}, and a golden age began.`);
   logEvent('wonder', `${kSpan(k)} completed <b>${ERAS[era].wonder}</b> in ${sName(cap)}, the great wonder of the ${ERAS[era].n}. A golden age begins.`, cap.x, cap.y, true);
+  if (ERAS[era].wonder === 'The Star Gate') starGate(k, cap);
 }
 function greatPerson(k, forced) {
   const g = forced || pick(GREAT_KINDS);
@@ -1297,7 +1301,7 @@ function ascendKingdom(k) {
   annal(k, 'ascend', 'Completed the Ascension Project and left the world behind.');
   G.firsts.asc = G.firsts.asc || [];
   G.firsts.asc.push({ name: kName(k), css: k.css, year: year() });
-  if (k.alive) { k.alive = false; k.fell = year(); G.kingdoms = G.kingdoms.filter(x => x !== k); for (const o of G.kingdoms) { o.rel.delete(k.id); o.wars.delete(k.id); o.allies.delete(k.id); o.trade.delete(k.id); } }
+  if (k.alive) { k.alive = false; k.fell = year(); G.kingdoms = G.kingdoms.filter(x => x !== k); for (const o of G.kingdoms) { o.rel.delete(k.id); o.wars.delete(k.id); o.allies.delete(k.id); o.trade.delete(k.id); o.pacts.delete(k.id); o.allyFull.delete(k.id); if (o.liege === k.id) o.liege = -1; } }
   logEvent('ascend', `${name} has ASCENDED. Their people became light and left this world, leaving only crystal relics behind.`, k.cx, k.cy, true);
 }
 
@@ -1314,12 +1318,16 @@ function worldYear() {
   G.personCount = pc;
   computeNeighbors();
   for (const k of G.kingdoms.slice()) kingdomYear(k);
-  for (const s of G.settlements.slice()) if (G.sMap.has(s.id)) settlementYear(s);
+  // each town's own year (settlementYear) runs from townYears, spread across the year
   // homeless and grouped people age too
   for (const u of G.units) if (u.kind === 'person' && !u.dead && u.sid < 0 && G.laws.aging && u.traits.indexOf('unaging') < 0 && u.age > u.life * TPY && chance(0.5)) killPerson(u, 'of old age');
   if (G.laws.diplomacy) diplomacy();
   if (G.laws.plots !== false) plotsYear();
   migrantsYear();
+  outlawYear();
+  outlawRaids();
+  economyWorldYear();
+  gatesYear();
   for (const u of G.units) if (u.kind === 'person' && !u.dead && u.sid < 0 && !u.grp && u.pers && chance(0.04)) { if (u.hermit) story(u, '🌲', pick(['Talked to a squirrel for an entire afternoon.', 'Built a tiny hut out of sticks and pride.', 'Was mistaken for a bush by a passing hunter.', 'Grew a beard (or something like one) down to the knees.'])); }
   if (G.omen) { if (--G.omen.t <= 0) { logEvent('omen', `${G.omen.n} has passed.`, -1, -1, false); G.omen = null; } }
   else if (G.laws.omens && y >= G.nextOmen) { startOmen(); G.nextOmen = y + randi(70, 170); }

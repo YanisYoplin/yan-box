@@ -73,6 +73,7 @@ const POWERS = [
   { id: 'nuke', cat: 'disaster', icon: '☢️', n: 'Atom Bomb', d: 'Atomic fire. Leaves wasteland and cools the world.', rep: 0 },
   { id: 'well', cat: 'disaster', icon: '🕳️', n: 'Void Rift', d: 'Tear reality open. Everything nearby falls in.', rep: 0 },
 
+  { id: 'gate', cat: 'divine', icon: '🌀', n: 'World Gate', d: 'Open a gate to another world in your Atlas. Wanderers and colonists will cross it.' },
   { id: 'bless', cat: 'divine', icon: '😇', n: 'Bless', d: 'A city prospers: more children, more joy, for 25 years.', target: 1 },
   { id: 'curse', cat: 'divine', icon: '😈', n: 'Curse', d: 'A city withers and seethes with unrest.', target: 1 },
   { id: 'heal', cat: 'divine', icon: '💚', n: 'Heal', d: 'Close every wound under the brush.', brush: 1, rep: 120 },
@@ -178,6 +179,14 @@ function applyPower(id, x, y, phase, brush) {
     case 'm_kraken': if (!navigable(i)) { uiNote('The kraken needs open water.'); return; } spawnMonster('kraken', x, y); fxSplash(x, y); break;
     case 'm_wyrm': if (!walkable(i)) { uiNote('The sandwyrm needs land.'); return; } spawnMonster('wyrm', x, y); fxDust(x, y); break;
     case 'm_ufo': spawnMonster('ufo', x, y); fxSparkle(x, y, '150,255,210'); break;
+    case 'gate': {
+      if (!walkable(i)) { uiNote('A gate needs dry land to stand on.'); return; }
+      const here = currentWorld(), others = ATLAS.worlds.filter(w => w !== here);
+      if (!others.length) { uiNote('There is no other world to open a gate to yet. Discover one from the Atlas (O).'); return; }
+      const to = others.find(w => w.id === UI.gateTo) || others[0];
+      if (openGate(tx, ty, to.id, 'the gods')) fxSparkle(x, y, '170,140,255');
+      break;
+    }
     case 'm_titan': if (!walkable(i)) { uiNote('The titan needs land.'); return; } spawnMonster('titan', x, y); fxDust(x, y); FX.shake = 6; break;
     case 'm_undead': if (!walkable(i)) { uiNote('The dead rise from land, not water.'); return; } for (let c = 0; c < 12; c++) spawnCreature('undead', x + rand(-1.5, 1.5), y + rand(-1.5, 1.5)); fxSparkle(x, y, '140,255,140'); break;
     case 'rain':
